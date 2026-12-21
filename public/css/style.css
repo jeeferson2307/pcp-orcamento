@@ -722,6 +722,10 @@ select.ps-in { text-align: left; width: 160px; }
 .ps-grid td.ps-agg { padding: var(--sp-1) var(--sp-3); text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; background: var(--surface-alt); color: var(--text); }
 .ps-grid thead th.ps-c-agg { background: var(--accent-soft-strong); color: var(--accent); }
 .ps-grid tr.ps-subtotal > * { background: var(--surface-alt); font-size: 12px; }
+/* Ajuste Volume/TMA: linha do indicador resultante (base × (1 + %)), só leitura. */
+.ps-grid tr.ps-resultado > td { background: var(--surface-alt); font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.ps-grid tr.ps-resultado > td.ps-res-rot { font-style: italic; }
+.ps-grid tr.ps-resultado > td.ps-res-alt { color: #DB2777; font-weight: 600; }
 .ps-grid td.ps-agg.ps-ok { color: #11603F; background: #DDF1E6; }
 .ps-grid td.ps-agg.ps-bad { color: var(--danger-strong); background: var(--danger-soft); }
 .ps-grid tfoot th, .ps-grid tfoot td { position: sticky; bottom: 0; z-index: 2; background: var(--surface-alt); border-top: 2px solid var(--border-strong); }
@@ -975,9 +979,9 @@ select.pf-in { text-align: left; }
 .kpi2-spark-linha { fill: none; stroke: var(--kc); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .kpi2-spark-proj { stroke-dasharray: 4 3; }
 .kpi2-spark-ponto { fill: var(--kc); }
-.kpi2-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-2); margin: var(--sp-1) 0 0; padding-top: var(--sp-3); border-top: 1px solid var(--border); }
+.kpi2-stats { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: var(--sp-2); margin: var(--sp-1) 0 0; padding-top: var(--sp-3); border-top: 1px solid var(--border); }
 .kpi2-stats dt { font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); }
-.kpi2-stats dd { margin: 2px 0 0; font-size: 12.5px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kpi2-stats dd { margin: 2px 0 0; font-size: 12.5px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .kpi2-stats small { font-size: 10.5px; color: var(--text-faint); }
 .kpi2-pct { flex-direction: row; align-items: center; gap: var(--sp-4); }
 .kpi2-pct .kpi2-pct-txt { flex: 1 1 auto; min-width: 0; }

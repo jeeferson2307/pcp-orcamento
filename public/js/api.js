@@ -24,6 +24,8 @@ const Api = {
         if (method === 'POST') result = Store.limparForaDoCadastro();
       } else if (path === '/api/projecao') {
         result = Store.getProjecao(q.ano);
+      } else if (path === '/api/projecao-sem-ajuste') {
+        result = Store.getProjecaoSemAjuste(q.ano);
       } else if ((m = path.match(/^\/api\/flat\/([^/]+)$/))) {
         if (method === 'GET') result = Store.getFlat(m[1]);
         else if (method === 'POST') result = Store.postFlat(m[1], body);

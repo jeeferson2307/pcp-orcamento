@@ -181,6 +181,21 @@ const Store = {
     return buildForecast(Number(ano)).filter(r => r.tipo_linha === 'PROJETADO');
   },
 
+  // A mesma projeção como se não houvesse Ajuste de Premissas: é a base da
+  // linha "resultante" nas guias Ajuste Volume/TMA (base × (1 + % digitado)).
+  // Os ajustes são zerados só dentro de um SAVEPOINT desfeito logo em
+  // seguida — o banco não muda e o motor de cálculo é o mesmo.
+  getProjecaoSemAjuste(ano) {
+    DB.exec('SAVEPOINT ps_sem_ajuste');
+    try {
+      DB.exec('DELETE FROM tb_ajuste_premissas');
+      return buildForecast(Number(ano)).filter(r => r.tipo_linha === 'PROJETADO');
+    } finally {
+      DB.exec('ROLLBACK TO ps_sem_ajuste');
+      DB.exec('RELEASE ps_sem_ajuste');
+    }
+  },
+
   getFlat(table) {
     if (!FLAT_TABLES[table]) throw new Error('tabela desconhecida: ' + table);
     // A tela de Operações mostra os dados do centro de custo junto, mesmo eles

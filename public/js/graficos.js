@@ -7,16 +7,15 @@
 // rótulo de valor em todos os meses e meses projetados em tom mais claro.
 // ---------------------------------------------------------------
 
-// Rótulo "compacto": abrevia moeda/número grande (mil/mi) para caber em eixo
-// e rótulos de dado. Percentual e decimal já são compactos — mantém Fmt.display.
+// Rótulo de eixo e de dado: valor cheio, sem abreviar (nada de "mil"/"mi").
+// Moeda na máscara 192.000,22 (milhar com ponto, 2 casas, sem "R$" para
+// caber no gráfico); inteiro com milhar (531.500); percentual e decimal
+// como no restante do sistema (Fmt.display).
 function formatAxisValue(v, format) {
   if (v == null || Number.isNaN(v)) return '';
+  if (format === 'currency') return v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   if (format === 'percent' || format === 'decimal1') return Fmt.display(v, format);
-  const prefix = format === 'currency' ? 'R$ ' : '';
-  const abs = Math.abs(v);
-  if (abs >= 1e6) return prefix + (v / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mi';
-  if (abs >= 1e3) return prefix + (v / 1e3).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mil';
-  return prefix + v.toLocaleString('pt-BR', { maximumFractionDigits: 0 });
+  return Math.round(v).toLocaleString('pt-BR');
 }
 
 function pgCor(n) {
@@ -75,7 +74,6 @@ function pgDelta(valores, i, format) {
 function pgOpcoesBase({ format, porMes, principal, beginAtZero, extraTooltip }) {
   const texto = pgVar('--text', '#1F1E1A');
   const fraco = pgVar('--text-faint', '#8A8878');
-  const grade = pgVar('--chart-gridline', '#E1E0D9');
   return {
     responsive: true,
     maintainAspectRatio: false,
@@ -87,7 +85,8 @@ function pgOpcoesBase({ format, porMes, principal, beginAtZero, extraTooltip }) 
       datalabels: {
         display: 'auto',
         color: texto,
-        font: { size: 11, weight: 600 },
+        // Moeda vai com valor cheio (192.000,22): fonte menor para caber.
+        font: { size: format === 'currency' ? 10 : 11, weight: 600 },
         anchor: 'end', align: 'end', offset: 2, clamp: true,
         formatter: v => formatAxisValue(v, format),
       },
@@ -116,7 +115,7 @@ function pgOpcoesBase({ format, porMes, principal, beginAtZero, extraTooltip }) 
       x: { grid: { display: false }, ticks: { color: fraco, font: { size: 11 } } },
       y: {
         beginAtZero: !!beginAtZero, grace: '12%',
-        grid: { color: grade }, border: { display: false },
+        grid: { display: false }, border: { display: false },
         ticks: { color: fraco, font: { size: 11 }, maxTicksLimit: 6, callback: v => formatAxisValue(v, format) },
       },
     },
@@ -141,7 +140,7 @@ function pgDefinicoes(data) {
       data: { labels, datasets: [{
         label: titulo, data: valores,
         backgroundColor: valores.map((_, i) => corPonto(cor, i)),
-        borderRadius: 4, maxBarThickness: 46,
+        borderRadius: 4, maxBarThickness: format === 'currency' ? 72 : 46,
       }] },
       options: pgOpcoesBase({ format, porMes, principal: valores, beginAtZero: true }),
     };
@@ -256,8 +255,7 @@ function pgDefinicoes(data) {
   // Rótulo só nas fatias com pelo menos 8% do mês, para não embolar.
   const rotuloFatia = {
     anchor: 'center', align: 'center', color: corDentro, font: { size: 10, weight: 600 },
-    // Sem "R$" dentro da fatia (cabe na coluna); o total no topo leva o R$.
-    formatter: (v, ctx) => (v > 0 && receitaMes[ctx.dataIndex] && v / receitaMes[ctx.dataIndex] >= 0.08) ? formatAxisValue(v, 'integer') : '',
+    formatter: (v, ctx) => (v > 0 && receitaMes[ctx.dataIndex] && v / receitaMes[ctx.dataIndex] >= 0.08) ? formatAxisValue(v, 'currency') : '',
   };
   const graficoFilial = {
     id: 'receita_filial', titulo: 'Receita por filial', tipo: 'bar',
@@ -273,7 +271,7 @@ function pgDefinicoes(data) {
       return {
         label: f, data: valores, stack: 'receita',
         backgroundColor: valores.map((_, i) => corPonto(corFilial(k), i)),
-        maxBarThickness: 46,
+        maxBarThickness: 76, categoryPercentage: 0.94, barPercentage: 0.96, // coluna larga: o valor cheio da fatia cabe dentro
         borderRadius: ultimo ? { topLeft: 4, topRight: 4 } : 0,
         datalabels: ultimo
           ? { labels: { valor: rotuloFatia, total: { anchor: 'end', align: 'end', formatter: (v, ctx) => formatAxisValue(receitaMes[ctx.dataIndex], 'currency') } } }

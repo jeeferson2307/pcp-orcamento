@@ -249,8 +249,33 @@ function psAbaDimens(def) {
   };
 }
 
+// Série mensal de um indicador por operação, somando os tipos (TIPO_DIMENS):
+// Volume soma; TMA é a média ponderada pelo volume (média simples quando o
+// volume é zero). Devolve Map op -> Map mes -> valor.
+function psSerieOperacao(linhas, campo) {
+  const acc = new Map();
+  for (const r of linhas) {
+    const k = `${r.nom_operacao}|${r.referencia}`;
+    if (!acc.has(k)) acc.set(k, { op: r.nom_operacao, mes: r.referencia, vol: 0, volXTma: 0, somaTma: 0, n: 0 });
+    const a = acc.get(k);
+    const vol = Number(r.volume) || 0;
+    a.vol += vol;
+    if (r.tma != null) { a.volXTma += vol * r.tma; a.somaTma += Number(r.tma); a.n++; }
+  }
+  const out = new Map();
+  for (const a of acc.values()) {
+    const v = campo === 'volume' ? a.vol : (a.vol > 0 ? a.volXTma / a.vol : (a.n ? a.somaTma / a.n : null));
+    if (!out.has(a.op)) out.set(a.op, new Map());
+    out.get(a.op).set(a.mes, v);
+  }
+  return out;
+}
+
 // Ajuste de Premissas (% sobre Volume, TMA ou Pausa, por operação). Só vale
 // nos meses projetados; nos meses reais a célula fica bloqueada.
+// def.resultado (Volume e TMA): mostra abaixo de cada operação a linha com o
+// indicador resultante — projeção do motor sem ajuste × (1 + % digitado),
+// recalculada a cada tecla; nos meses reais, o valor real cadastrado.
 function psAbaAjuste(def) {
   const spec = { format: 'percent', decimals: 2 };
   return {
@@ -259,9 +284,16 @@ function psAbaAjuste(def) {
     spec,
     subLabel: null,
     agg: null,
-    note: 'Ajustes só têm efeito nos meses projetados (depois do mês-base de cada operação). Os meses reais ficam bloqueados.',
+    resultado: def.resultado || null,
+    note: 'Ajustes só têm efeito nos meses projetados (depois do mês-base de cada operação). Os meses reais ficam bloqueados.'
+      + (def.resultado ? ` A linha "${def.resultado.label}" mostra o resultado com o % aplicado e se atualiza enquanto você digita.` : ''),
     async load(ctx) {
       const raw = await Api.get('/api/raw/tb_ajuste_premissas');
+      let semAjuste = null, reais = null;
+      if (def.resultado) {
+        semAjuste = psSerieOperacao(await Api.get(`/api/projecao-sem-ajuste?ano=${ctx.anoProjecao}`), def.resultado.campo);
+        reais = psSerieOperacao(ctx.premissas.filter(r => r.referencia && ctx.mesBaseDe(r.nom_operacao) && r.referencia <= ctx.mesBaseDe(r.nom_operacao)), def.resultado.campo);
+      }
       const porChave = new Map(raw.map(r => [`${r.nom_operacao}|${r.referencia}`, r]));
       const ops = [...new Set([...ctx.meta.operacoes, ...raw.map(r => r.nom_operacao)])].sort((a, b) => a.localeCompare(b, 'pt-BR'));
       const rows = ops.map(op => {
@@ -274,7 +306,17 @@ function psAbaAjuste(def) {
             ? { v: r ? r[def.key] : null, editable: true }
             : { v: r ? r[def.key] : null, editable: false, title: 'Mês real (mês-base ou anterior): o ajuste não tem efeito' };
         }
-        return { id: op, op, sub: '', cells };
+        let resultado = null;
+        if (def.resultado) {
+          resultado = {};
+          for (const m of ctx.months) {
+            const base = ctx.mesBaseDe(op);
+            const projetado = base && m > base;
+            const v = (projetado ? semAjuste : reais).get(op)?.get(m);
+            if (v != null) resultado[m] = { v, real: !projetado };
+          }
+        }
+        return { id: op, op, sub: '', cells, resultado };
       });
       return { columns: psColunasMeses(ctx), rows };
     },
@@ -419,8 +461,10 @@ const PS_GUIAS = {
     titulo: 'Ajuste Premissas',
     icon: 'trending-up',
     abas: () => [
-      psAbaAjuste({ key: 'ajuste_volume', label: 'Ajuste Volume (%)' }),
-      psAbaAjuste({ key: 'ajuste_tma', label: 'Ajuste TMA (%)' }),
+      psAbaAjuste({ key: 'ajuste_volume', label: 'Ajuste Volume (%)',
+        resultado: { campo: 'volume', label: 'Volume resultante', spec: { format: 'number', decimals: 0 } } }),
+      psAbaAjuste({ key: 'ajuste_tma', label: 'Ajuste TMA (%)',
+        resultado: { campo: 'tma', label: 'TMA resultante (seg)', spec: { format: 'number', decimals: 1 } } }),
       psAbaAjuste({ key: 'ajuste_pausa', label: 'Ajuste Pausa (%)' }),
     ],
   },
@@ -719,7 +763,7 @@ async function renderPlanilhaPage(container, meta, opts) {
     // Modo operação: sem a coluna Operação (redundante — a tela já é da
     // operação); a 1ª coluna é a filial/tipo, ou o nome do indicador.
     const mostraOp = !modoOp;
-    const rotuloSub = a.subLabel || (modoOp ? 'Indicador' : null);
+    const rotuloSub = a.subLabel || (modoOp || a.resultado ? 'Indicador' : null);
     let html = `<thead><tr>
       ${mostraOp ? '<th scope="col" class="ps-c-op">Operação</th>' : ''}
       ${rotuloSub ? `<th scope="col" class="ps-c-sub">${rotuloSub}</th>` : ''}
@@ -739,7 +783,7 @@ async function renderPlanilhaPage(container, meta, opts) {
         let fim = r + 1;
         while (fim < rows.length && rows[fim].op === row.op) fim++;
         const linhas = fim - r;
-        const span = linhas + (a.subtotal ? 1 : 0);
+        const span = linhas * (a.resultado ? 2 : 1) + (a.subtotal ? 1 : 0);
         celulaOp = `<th scope="rowgroup" class="ps-c-op${span > 1 ? ' ps-mesclada' : ''}" rowspan="${span}" title="${escapeHtml(row.op)}">${escapeHtml(row.op)}</th>`;
       }
       html += `<tr class="${inicioGrupo ? 'ps-grupo' : ''}" data-row="${r}">
@@ -748,6 +792,14 @@ async function renderPlanilhaPage(container, meta, opts) {
         ${cols.map((col, c) => celulaHtml(row, col, r, c)).join('')}
         ${colLinha ? `<td class="ps-agg" data-agg-row="${r}"></td>` : ''}
       </tr>`;
+      // Linha calculada do indicador resultante (preenchida em atualizarAgregados).
+      if (a.resultado) {
+        html += `<tr class="ps-resultado" data-res-row="${r}">
+          <td class="ps-c-sub ps-res-rot">${escapeHtml(a.resultado.label)}</td>
+          ${cols.map((col, c) => `<td class="ps-ro ps-res" data-res-c="${c}"></td>`).join('')}
+          ${colLinha ? '<td></td>' : ''}
+        </tr>`;
+      }
       const fimGrupo = r === rows.length - 1 || rows[r + 1].op !== row.op;
       if (a.subtotal && fimGrupo) {
         html += `<tr class="ps-subtotal" data-sub-op="${escapeHtml(row.op)}"><td class="ps-c-sub"><strong>Total</strong></td>
@@ -788,6 +840,28 @@ async function renderPlanilhaPage(container, meta, opts) {
     const rows = visibleRows();
     const a = aba();
     const spec = a.spec;
+    if (a.resultado) {
+      const rs = a.resultado.spec;
+      rows.forEach((row, r) => {
+        const tr = grid.querySelector(`tr[data-res-row="${r}"]`);
+        if (!tr) return;
+        cols.forEach((col, c) => {
+          const el = tr.querySelector(`[data-res-c="${c}"]`);
+          const b = row.resultado && row.resultado[col.mes];
+          el.classList.remove('ps-res-alt', 'ps-invalid');
+          if (!b || b.v == null) { el.textContent = ''; el.title = 'Sem dado de Dimensionamento neste mês'; return; }
+          if (b.real) { el.textContent = psFormat(b.v, rs); el.title = 'Mês real: valor cadastrado no Dimensionamento (sem ajuste)'; return; }
+          const pct = valorAtual(row, col);
+          if (typeof pct === 'number' && Number.isNaN(pct)) { el.textContent = '—'; el.classList.add('ps-invalid'); el.title = 'Percentual inválido'; return; }
+          const v = b.v * (1 + (pct || 0));
+          el.textContent = psFormat(v, rs);
+          el.classList.toggle('ps-res-alt', !!pct);
+          el.title = pct
+            ? `Sem ajuste: ${psFormat(b.v, rs)} · com ${psFormat(pct, a.spec)}%: ${psFormat(v, rs)}`
+            : 'Projeção do motor, sem ajuste';
+        });
+      });
+    }
     if (a.agg && !a.semMeses) {
       rows.forEach((row, r) => {
         const el = grid.querySelector(`[data-agg-row="${r}"]`);

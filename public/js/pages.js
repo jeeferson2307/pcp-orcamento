@@ -261,8 +261,9 @@ async function renderDashboardPage(container, meta) {
     const periodo = porMes.length
       ? `${Fmt.mes(porMes[0].mes)} a ${Fmt.mes(porMes[porMes.length - 1].mes)}`
       : 'sem meses no filtro';
-    // Estatísticas do rodapé em formato compacto (R$ 9,4 mi); valor cheio no title.
-    const compacto = (v, f) => `<dd title="${Fmt.display(v, f)}">${f === 'currency' && Math.abs(v) >= 1e5 ? formatAxisValue(v, f) : Fmt.display(v, f)}</dd>`;
+    // Estatísticas do rodapé com valor cheio, sem abreviar (moeda na máscara
+    // 192.000,22, sem "R$" para caber); o valor com R$ fica no title.
+    const compacto = (v, f) => `<dd title="${Fmt.display(v, f)}">${f === 'currency' ? formatAxisValue(v, f) : Fmt.display(v, f)}</dd>`;
     const cards = [
       { label: 'Receita Bruta', icon: 'wallet', cor: 4, valor: t.receita_bruta, campo: 'receita', format: 'currency' },
       { label: 'HC Dimensionado', icon: 'users', cor: 1, valor: t.hc_dim, campo: 'hc', format: 'integer' },
@@ -426,7 +427,7 @@ const ANALITICO_COLUMNS = [
   { key: 'pct_distribuicao_volume', label: '% Distribuição Volume', format: 'percent' },
   { key: '_volume_revisado', label: 'Volume Revisado', format: 'number' },
   { key: 'pausa', label: 'Pausa', format: 'percent' },
-  { key: 'ocupacao', label: 'Ocupação', format: 'percent' },
+  { key: 'ocupacao', label: 'Ocupação', format: 'decimal2' },
   { key: '_tma', label: 'TMA (seg)', format: 'decimal1' },
   { key: 'ajuste_volume', label: 'Ajuste Volume Aplicado', format: 'percent' },
   { key: 'ajuste_tma', label: 'Ajuste TMA Aplicado', format: 'percent' },
@@ -444,7 +445,7 @@ const ANALITICO_COLUMNS = [
   { key: 'supervisor', label: 'Supervisores', format: 'number' },
   { key: 'fte_financeiro', label: 'FTE Financeiro', format: 'number' },
   { key: 'pa_hc_infra', label: 'PA HC Infra', format: 'number' },
-  { key: 'taxa_ocup_pa_infra', label: 'Taxa Ocupação PA Infra', format: 'percent' },
+  { key: 'taxa_ocup_pa_infra', label: 'Taxa Ocupação PA Infra', format: 'decimal2' },
   { key: 'ocupacao_garantia', label: 'Ocupação Garantia', format: 'percent' },
   { key: 'pct_escala_fer_nac', label: '% Escala Feriado Nacional', format: 'percent' },
   { key: 'pct_escala_local', label: '% Escala Feriado Local', format: 'percent' },
