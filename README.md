@@ -52,6 +52,10 @@ arquivo (mesmo comportamento que você já tem hoje).
 
 ## Navegação
 
+O menu lateral pode ser **recolhido** pelo botão ao lado do nome do sistema:
+recolhido, mostra só os ícones (cada assunto tem o seu; o nome aparece ao
+passar o mouse) e a escolha fica salva no navegador.
+
 - **Guia Dashboard**
   - **Painel Gerencial** — KPIs (Receita Bruta, HC Dimensionado, FTE
     Financeiro, **ROB/Financeiro** = Receita÷FTE, Absenteísmo, Turnover,
@@ -59,7 +63,18 @@ arquivo (mesmo comportamento que você já tem hoje).
     Filtros por Ano, Responsável PCP, Gerente e Operação. A tabela
     agrupável (por Diretoria/Site/Cliente/Operação/Mês/UN DRE) tem
     **drill-down por Filial**: clique numa linha para ver o detalhamento
-    por site mantendo o subtotal do grupo. Logo abaixo, a tabela
+    por site mantendo o subtotal do grupo. Abaixo, os **gráficos mensais**,
+    um por linha (HC x FTE Financeiro, Volume, TMA, Receita Bruta, Receita
+    por filial, Absenteísmo, Turnover, Férias e Folga). O HC x FTE é
+    empilhado em camadas que só somam diferenças: Ativos necessários (HC
+    Revisado, sem overstaff) + Overstaff/TFL (HC Dimensionado − Ativos) +
+    Contratações/Treinamento (FTE − HC Dimensionado), com o FTE Financeiro no
+    topo. A Receita por filial empilha a Receita Bruta de cada mês por filial,
+    com a participação (%) no tooltip. Cada gráfico traz no cabeçalho o
+    resumo do período (total, média, máximo e mínimo com o mês, variação do
+    primeiro ao último mês), rótulo de valor em todos os meses, meses
+    projetados em tom mais claro/tracejado, linha de média ponderada nos
+    percentuais e, no tooltip, a variação contra o mês anterior. Logo abaixo, a tabela
     **Analítico** completa (todas as linhas calculadas, com busca e
     exportação CSV). Botão **"📤 Publicar Orçamento"**: pede confirmação,
     pede um nome, e salva uma cópia `.sqlite` com o nome sanitizado
@@ -81,53 +96,111 @@ arquivo (mesmo comportamento que você já tem hoje).
     pediu e por quê. Tudo exportável em CSV.
   - **Histórico de Alterações** — o log completo, filtrável por versão,
     operação, solicitante e busca livre.
-- **Guias de Cadastro** — cada guia é uma **planilha por indicador**
-  (`public/js/planilha.js`): uma **aba por indicador**, uma **linha por
-  operação** (numa filial, ou num tipo de dimensionamento) e uma **coluna por
-  mês** do horizonte do orçamento. Todas as operações ficam na mesma tela,
-  como no Excel, sem abrir janela por operação.
-  - **Editar**: digite direto na célula. A célula alterada fica amarela até
-    **Salvar alterações (n)**; **Descartar** desfaz tudo o que não foi salvo.
+- **Cadastros (Premissas)** — por operação (`public/js/operacao.js`, rota
+  `#cadastro`):
+  1. **Operações**: cards em grade de 3 colunas com todas as operações (sem
+     paginação) e busca pelo **nome da operação**. Cada card mostra o nome em
+     destaque, os centros de custo (código e descrição), as filiais, a escala
+     e se Faturamento e Dimensionamento já estão preenchidos.
+  2. **Tela da operação** (`#cadastro?op=<nome>`), com três sessões uma
+     abaixo da outra (os atalhos 1-2-3 no topo rolam até cada uma). Os
+     formulários seguem o mesmo padrão: rótulo, campo com unidade, ajuda,
+     erro no campo, campo alterado em amarelo, campo calculado tracejado.
+     - **1. Sessão de Faturamento** — por filial do Cadastro Operações: Tipo
+       de faturamento, Unitário G3, Abandono e Shortcalls.
+     - **2. Sessão de Dimensionamento** — um bloco por mês real, do mais
+       antigo ao mais recente, cada um com um separador com o mês por
+       extenso ("Outubro de 2026"), o tipo e a marca de mês-base. Botões:
+       **Novo** (acrescenta um bloco no fim, com o mês e o tipo escolhidos
+       pelo usuário e os valores copiados do último registro), **Editar** (só
+       um bloco por vez; Salvar/Cancelar) e **Excluir** (pede confirmação).
+       Campos: Volume, TMA, Pausa, Ocupação, HC Dimensionado, HC Contratado e
+       Ocupação Garantia (só com HC Contratado); a **Minutagem** é calculada
+       com a fórmula do motor (Volume × TMA ÷ 60 ÷ (HC Dimensionado × (1 −
+       Pausa))). "Projeção do motor" mostra os meses projetados (só leitura).
+     - **3. Sessão de Indicadores** — os 17 cadastros mensais (Overstaff,
+       CPRB/Reajuste/Bodyshop, Adicionais, Distribuição, Ajuste) em botões
+       arredondados na cor do grupo (legenda ao lado; o selecionado fica
+       preenchido). A grade não tem a coluna Operação (só Filial, ou o nome
+       do indicador nas abas sem filial) e usa colunas de mês estreitas para
+       caber o horizonte na tela. **Salvar e avançar** grava e vai para o
+       próximo indicador; **Anterior** volta; no último, **Salvar e
+       concluir** retorna às operações.
+
+  A **Planilha de todas as operações** (botão na tela de cards, rota
+  `#cadastro:<grupo>`) continua disponível (`public/js/planilha.js`): no
+  topo os grupos; abaixo, uma **aba por indicador** do grupo escolhido. Na
+  aba, uma **linha por operação** (numa filial, ou num tipo de
+  dimensionamento) e uma **coluna por mês**, como no Excel. É a visão para
+  conferir ou importar em lote. As regras abaixo valem para as duas
+  planilhas (a de todas as operações e a de Indicadores).
+  - **Nome mesclado**: operação com mais de uma filial (ou tipo) aparece uma
+    vez só, numa célula mesclada que cobre todas as linhas dela (e a linha
+    Total, na Distribuição).
+  - **Editar, uma operação por vez**: digite direto na célula. A célula
+    alterada fica amarela até **Salvar alterações (n)**; **Descartar** desfaz
+    tudo o que não foi salvo. Ao alterar a primeira célula, a operação passa
+    a ser a **operação em edição** (indicada na barra) e as células das
+    outras operações ficam travadas (hachuradas) até salvar ou descartar.
     Texto que não é número não é gravado: a tela lista as células com
-    problema. Trocar de aba ou de tela com alterações pendentes pede
-    confirmação.
+    problema. Trocar de aba, de grupo ou de tela com alterações pendentes
+    pede confirmação.
   - **Colar do Excel**: copie um bloco de células no Excel e cole em
     qualquer célula. A grade é preenchida a partir dela; células bloqueadas
-    são puladas.
+    ou de outra operação são puladas.
+  - **Importar**: lê um CSV (`;`) no mesmo formato da exportação da aba —
+    colunas Operação, Filial/Tipo e uma por mês (aceita `out/26`, `out-26`,
+    `01/10/2026`, `10/2026` ou `2026-10`). Célula vazia não altera nada;
+    células bloqueadas (projetadas pelo motor, meses reais do Ajuste) são
+    ignoradas e contadas no resumo. Qualquer erro (operação/filial que não
+    existe na aba, texto que não é número, coluna desconhecida, linha
+    repetida) lista os problemas e não grava nada. Sem erro, mostra o resumo
+    e grava depois de confirmar — é o caminho para atualizar várias
+    operações de uma vez. Só fica disponível sem alterações pendentes.
   - **Replicar →**: copia o valor da célula selecionada para os meses
     seguintes da mesma linha.
   - **Filtros**: busca por operação, Filial e Ano. O ícone de download
-    exporta a aba (com os filtros aplicados) para CSV.
-  - Linhas: as filiais de cada operação vêm do **Cadastro Operações**.
-    Valores gravados numa filial que não está no Cadastro Operações também
-    aparecem, marcados **fora do cadastro**, porque o motor de cálculo usa
-    esses valores.
+    exporta a aba (com os filtros aplicados) para CSV — o mesmo arquivo serve
+    de modelo para Importar.
+  - Linhas: **só** as filiais de cada operação no **Cadastro Operações**
+    (o cadastro manda, como um LEFT JOIN a partir dele). Vale para as
+    planilhas, para os formulários e para o motor de cálculo (Painel e
+    Analítico só têm linhas de operação x filial do cadastro).
+  - **Registros fora do Cadastro Operações são excluídos**: ao abrir o
+    arquivo, todo registro de premissa por filial (Overstaff, CPRB, Reajuste,
+    Bodyshop, Adicionais, Distribuição, Feriado Local e Unitários) numa
+    operação x filial que não está no cadastro é apagado, com um aviso na
+    tela. Excluir uma linha do Cadastro Operações apaga também as premissas
+    dessa operação/filial. Cada valor apagado entra no **Histórico de
+    Alterações** como "excluiu", então **Versões → Restaurar** consegue
+    trazê-lo de volta (e, se o par continuar fora do cadastro, ele sai de
+    novo na próxima abertura).
   - Quando o mesmo mês de uma operação está gravado sob dois TIPO_DIMENS
     (acontece em bancos antigos), a planilha mostra e grava a linha que o
     motor de cálculo usa (a última gravada).
   - Toda gravação passa pelo mesmo caminho de sempre, então o **Histórico de
     Alterações** registra cada célula.
 
-  As guias e suas abas:
-  - **Cadastro Dimensionamento** — Volume, TMA, Pausa, Ocupação, HC
+  Os grupos e suas abas:
+  - **Dimensionamento** — Volume, TMA, Pausa, Ocupação, HC
     Dimensionado, HC Contratado e Ocupação Garantia, uma linha por operação
     e tipo. Só os **meses reais** (até o mês-base) são editáveis. Os meses
     seguintes mostram, em azul e **bloqueados**, os valores **projetados pelo
-    motor de cálculo**; para mexer neles use o Cadastro Ajuste Premissas.
+    motor de cálculo**; para mexer neles use o grupo Ajuste Premissas.
     Ocupação Garantia só é editável onde há HC Contratado. O botão **Novo
     registro** cria o registro de um mês real para uma operação, copiando o
     último registro dela. Atenção: o mês-base é único para todas as
     operações, e a projeção recomeça depois dele.
-  - **Cadastro Premissas Overstaff** — Absenteísmo, Turnover, Férias, Folga
+  - **Premissas Overstaff** — Absenteísmo, Turnover, Férias, Folga
     Extra, Evasão Treinamento e Feriado Local (este último só informativo).
-  - **Cadastro Premissas Receita** — Unitário de Faturamento (colunas
+  - **Premissas Receita** — Unitário de Faturamento (colunas
     Unitário G3, Abandono, Shortcalls e Tipo de Faturamento; fixo por filial,
     sem mês), CPRB, Reajuste e Receita Bodyshop.
-  - **Cadastro Premissas Adicionais** — Contratações Adicionais, Spam
+  - **Premissas Adicionais** — Contratações Adicionais, Spam
     Supervisão e Jovem Aprendiz.
-  - **Cadastro Distribuição (Volume & HC)** — cada operação tem uma linha
+  - **Distribuição (Volume & HC)** — cada operação tem uma linha
     **Total** por mês, verde quando fecha 100% e vermelha quando não fecha.
-  - **Cadastro Ajuste Premissas** — Ajuste de Volume, TMA e Pausa por
+  - **Ajuste Premissas** — Ajuste de Volume, TMA e Pausa por
     operação. Só os meses projetados são editáveis: no mês real o ajuste não
     tem efeito.
 
@@ -308,6 +381,12 @@ as tabelas de versionamento são criadas automaticamente e nasce o marco
   **mesma transação** — histórico incompleto em silêncio seria pior do que a
   edição não acontecer.
 - **`js/versoes.js`** — as telas de Versões, Comparativo e Histórico.
+- **`js/lib/charts-react.js` + `js/graficos.js`** — gráficos do Painel em
+  **React + Chart.js** (`react-chartjs-2`, com `chartjs-plugin-datalabels`).
+  As bibliotecas (React 18.3.1, Chart.js 4.6.3, react-chartjs-2 5.3.1,
+  datalabels 2.2.0) vêm num único arquivo local, gerado com esbuild e exposto
+  em `window.PcpCharts` — continua sem build step no app e sem internet. Como
+  não há JSX, os componentes usam `React.createElement`.
 - **`js/pages.js` / `js/app.js`** — Painel Gerencial, Analítico, navegação e a
   barra de contexto das alterações.
 
@@ -328,6 +407,12 @@ Depois disso, volte a abrir `public/index.html` normalmente — não precisa
 mais do Node para o dia a dia.
 
 ## Diferenças propositais em relação à planilha original
+
+- **Mês-base por operação.** No MODEL.xlsb o mês-base era um só (o mês real
+  mais recente entre todas as operações). Aqui cada operação projeta a partir
+  do seu próprio último mês real: criar nov/26 numa operação não apaga o
+  nov/26 projetado das outras. Se a operação trocar o Tipo no mês-base, só o
+  tipo atual é projetado.
 
 - O filtro fixo `RESPONSÁVEL PCP = "<nome do responsável>"` da query
   `TB_PROJECAO_FORECAST_FINAL` foi generalizado: na página **Analítico** o

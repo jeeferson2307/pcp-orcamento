@@ -59,7 +59,17 @@ function buildForecast(ano) {
     (((r.volume ?? 0) !== 0) || ((r.hc_contratado ?? 0) !== 0)));
   if (preenchidas.length === 0) return [];
 
-  const mesBase = preenchidas.reduce((max, r) => (r.referencia > max ? r.referencia : max), preenchidas[0].referencia);
+  // Mês-base POR OPERAÇÃO: o último mês com Volume ou HC Contratado da
+  // própria operação. Cada operação projeta a partir do seu mês-base, então
+  // criar um mês real numa operação não mexe na projeção das outras.
+  // (No MODEL.xlsb o mês-base era um só para todas as operações.)
+  const mesBasePorOp = new Map();
+  for (const r of preenchidas) {
+    const atual = mesBasePorOp.get(r.nom_operacao);
+    if (atual == null || r.referencia > atual) mesBasePorOp.set(r.nom_operacao, r.referencia);
+  }
+  // O mais recente entre as operações: só define até onde vai o calendário.
+  const mesBase = [...mesBasePorOp.values()].sort().pop();
   const anoBase = Number(mesBase.slice(0, 4));
   // O ano solicitado pode estar à frente do ano do mês-base (ex.: última
   // premissa real em set/2026, usuário pedindo a projeção de 2027) — o
@@ -89,7 +99,9 @@ function buildForecast(ano) {
     return escalaPorOperacao.get(nomOperacao) === '6x1' ? bucket.faturamento6x1 : bucket.faturamento5x2;
   };
 
-  const historico = preenchidas.filter(r => r.referencia <= mesBase);
+  // Todo registro preenchido é real (cada um está no mês-base da sua operação
+  // ou antes dele, por definição).
+  const historico = preenchidas;
 
   const real = historico.map(r => {
     const diasFaturamento = diasDe(r.referencia, r.nom_operacao);
@@ -103,7 +115,7 @@ function buildForecast(ano) {
   });
 
   const fimAno = `${anoFim}-12-01`;
-  const mesesProj = [...cal.keys()].filter(m => m > mesBase && m <= fimAno).sort();
+  const mesesCal = [...cal.keys()].filter(m => m <= fimAno).sort();
 
   const grupos = new Map();
   for (const r of real) {
@@ -121,8 +133,13 @@ function buildForecast(ano) {
   const projetado = [];
   for (const dados of grupos.values()) {
     const ord = [...dados].sort((a, b) => (a.referencia < b.referencia ? -1 : 1));
-    const noMesBase = ord.filter(r => r.referencia === mesBase);
-    const ultima = noMesBase.length > 0 ? noMesBase[noMesBase.length - 1] : ord[ord.length - 1];
+    const mesBaseOp = mesBasePorOp.get(ord[0].nom_operacao);
+    const noMesBase = ord.filter(r => r.referencia === mesBaseOp);
+    // Tipo (TIPO_DIMENS) que a operação não usa mais no seu mês-base: fica só
+    // com os meses reais. Projetá-lo somaria HC/volume em dobro com o tipo atual.
+    if (noMesBase.length === 0) continue;
+    const ultima = noMesBase[noMesBase.length - 1];
+    const mesesProj = mesesCal.filter(m => m > mesBaseOp);
 
     const volBase = ultima.volume;
     const diasBase = ultima.dias_faturamento;
@@ -232,6 +249,9 @@ function buildComplete(ano) {
   for (const f of forecast) {
     for (const fil of filiais) {
       const unidade = fil.unidade;
+      // Só as filiais em que a operação está no Cadastro Operações (LEFT a
+      // partir do cadastro): fora dele não há premissa nem resultado.
+      if (!cadastroOperacoes.has(`${unidade}${f.nom_operacao}`)) continue;
       const kDist = keyDist(f.referencia, f.nom_operacao, unidade);
 
       const pcrtHc = distHcLookup(f.referencia, f.nom_operacao, unidade);
@@ -270,10 +290,12 @@ function buildComplete(ano) {
       const ferias = tbFerias.get(kDist)?.valor ?? 0;
       const folga = tbFolga.get(kDist)?.valor ?? 0;
 
-      const reposicoes = Math.round(roundUp(f.hc_dimensionado * to_ * pcrtHc, 0)) || 0;
+      // Reposições ficam fracionárias (necessidade real do mês); o arredondamento
+      // para cima acontece uma única vez, no Total de Contratações.
+      const reposicoes = (f.hc_dimensionado * to_ * pcrtHc) || 0;
       const contratacoesAdicionais = tbContrat.get(kDist)?.valor ?? 0;
       const evasao = tbEvasoes.get(kDist)?.valor ?? 0;
-      const totalContratacoes = Math.round(roundUp((reposicoes + contratacoesAdicionais) / (1 - evasao), 0)) || 0;
+      const totalContratacoes = roundUp((reposicoes + contratacoesAdicionais) / (1 - evasao), 0) || 0;
 
       const cprb = tbCprb.get(kDist) || {};
       const reajuste = tbReajuste.get(kDist) || {};

@@ -244,6 +244,44 @@ const Store = {
     return { ok: true };
   },
 
+  // Cadastro Operações manda (LEFT a partir dele): registro de premissa numa
+  // operação x filial que não existe em cadastro_operacoes é excluído. Vale
+  // para as tabelas mensais por filial (WIDE_TABLES) e para tb_unitarios.
+  // Cada valor excluído entra no Histórico de Alterações como "excluiu", então
+  // a restauração de versão consegue recriá-lo. Devolve { total, porTabela }.
+  limparForaDoCadastro() {
+    const existe = new Set(DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r => r.name));
+    if (!existe.has('cadastro_operacoes')) return { total: 0, porTabela: {} };
+    const alvos = [
+      ...Object.keys(WIDE_TABLES).map(t => ({ t, o: 'nom_operacao', f: 'unidade' })),
+      { t: 'tb_unitarios', o: 'operacao', f: 'filial' },
+    ].filter(a => existe.has(a.t));
+    const porTabela = {};
+    let total = 0;
+    const tx = DB.transaction(() => {
+      for (const { t, o, f } of alvos) {
+        const fora = `NOT EXISTS (SELECT 1 FROM cadastro_operacoes c WHERE c.operacao = ${t}.${o} AND c.filial = ${t}.${f})`;
+        const linhas = DB.prepare(`SELECT * FROM ${t} WHERE ${fora}`).all();
+        if (!linhas.length) continue;
+        DB.prepare(`DELETE FROM ${t} WHERE ${fora}`).run();
+        for (const row of linhas) {
+          if (t === 'tb_unitarios') {
+            for (const c of ['unitario_g3', 'abandono', 'shortcalls', 'tipo_faturamento']) {
+              if (row[c] != null) Versionamento.registrar({ acao: 'excluiu', tabela: t, chaveObj: row, campo: c, antes: row[c], depois: null });
+            }
+          } else if (row.valor != null) {
+            Versionamento.registrar({ acao: 'excluiu', tabela: t, chaveObj: row, campo: 'valor', antes: row.valor, depois: null });
+          }
+        }
+        porTabela[t] = linhas.length;
+        total += linhas.length;
+      }
+    });
+    tx();
+    if (total) notifyChanged();
+    return { total, porTabela };
+  },
+
   deleteFlat(table, rec) {
     const cfg = FLAT_TABLES[table];
     if (!cfg) throw new Error('tabela desconhecida: ' + table);
@@ -265,7 +303,9 @@ const Store = {
     });
     tx();
     notifyChanged();
-    return { ok: true };
+    // Operação x filial saiu do Cadastro Operações: as premissas dela saem junto.
+    const limpeza = table === 'cadastro_operacoes' ? Store.limparForaDoCadastro() : null;
+    return { ok: true, limpeza };
   },
 
   // Parâmetros globais de configuração (chave/valor) — ex.: peso do feriado
@@ -461,17 +501,26 @@ const Store = {
       byMes.get(mk).push(r);
     }
     const porMes = [...byMes.entries()].map(([mes, list]) => {
-      let volume = 0, volumeXTma = 0, hc = 0, receita = 0, fte = 0;
+      let volume = 0, volumeXTma = 0, hc = 0, hcAtivo = 0, receita = 0, fte = 0;
+      // Receita do mês aberta por filial (site), para o gráfico de distribuição.
+      const receitaFilial = {};
       for (const r of list) {
         const vol = r._volume_revisado || 0;
         volume += vol;
         volumeXTma += vol * (r._tma || 0);
         hc += r.hc_dim || 0;
+        // Agentes ativos necessários para a demanda: HC Revisado, antes do
+        // Overstaff (TFL) e das Contratações/Treinamento.
+        hcAtivo += r._hc_revisado || 0;
         receita += r.receita_bruta || 0;
         fte += r.fte_financeiro || 0;
+        const fil = r.site ?? '(sem filial)';
+        receitaFilial[fil] = (receitaFilial[fil] || 0) + (r.receita_bruta || 0);
       }
       return {
-        mes, hc, volume, receita, fte, tma: volume > 0 ? volumeXTma / volume : 0,
+        mes, hc, hcAtivo, volume, receita, receitaFilial, fte, tma: volume > 0 ? volumeXTma / volume : 0,
+        // Mês real quando todas as linhas do mês vêm do realizado (não projetadas).
+        real: list.every(r => r._tipo_linha === 'REAL'),
         rob: fte > 0 ? receita / fte : 0,
         absenteismo: weighted(list, 'absenteismo'),
         turnover: weighted(list, 'turnover'),

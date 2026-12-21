@@ -1,12 +1,15 @@
 // ===================================================================
 // Cadastros no modelo "planilha por indicador".
 //
-// Cada guia de cadastro mostra UMA aba por indicador. Na aba, cada linha é
-// uma operação (numa filial, ou num tipo de dimensionamento) e cada coluna é
-// um mês do horizonte do orçamento — todas as operações numa tela só, como no
-// Excel, sem abrir janela por operação.
+// Uma tela só (rota #cadastro): no topo, os grupos de cadastro; abaixo, uma
+// aba por indicador do grupo. Na aba, cada linha é uma operação (numa filial,
+// ou num tipo de dimensionamento) e cada coluna é um mês do horizonte do
+// orçamento — todas as operações na mesma grade, como no Excel. Operação com
+// várias filiais tem o nome mesclado numa célula só.
 //
 // - Editar: digita direto na célula; a célula fica marcada até "Salvar".
+//   Uma operação por vez: ao alterar uma, as outras travam até salvar/descartar.
+// - Importar: CSV no formato da exportação, grava várias operações de uma vez.
 // - Colar do Excel: colar um bloco (várias linhas/colunas) numa célula
 //   preenche a grade a partir dela.
 // - Replicar →: copia o valor da célula selecionada para os meses seguintes
@@ -86,9 +89,17 @@ async function psContexto(meta) {
   const inicio = min || `${anoOrcar}-01-01`;
   const months = monthRange(inicio, fim);
 
-  // Mês-base: mesmo critério de calc.js/buildForecast (global, não por operação).
+  // Mês-base POR OPERAÇÃO: mesmo critério de calc.js/buildForecast (o último
+  // mês com Volume ou HC Contratado da própria operação). `mesBase` guarda o
+  // mais recente entre as operações, só para textos gerais.
   const preenchidas = premissas.filter(r => r.referencia && ((r.volume ?? 0) !== 0 || (r.hc_contratado ?? 0) !== 0));
-  const mesBase = preenchidas.reduce((m, r) => (m == null || r.referencia > m ? r.referencia : m), null);
+  const mesBasePorOp = new Map();
+  for (const r of preenchidas) {
+    const atual = mesBasePorOp.get(r.nom_operacao);
+    if (atual == null || r.referencia > atual) mesBasePorOp.set(r.nom_operacao, r.referencia);
+  }
+  const mesBase = [...mesBasePorOp.values()].sort().pop() || null;
+  const mesBaseDe = (op) => mesBasePorOp.get(op) || null;
 
   // TIPO_DIMENS a usar numa gravação nova (célula sem linha no banco): o tipo
   // do Dimensionamento daquele mês; senão o último anterior; senão o primeiro.
@@ -107,24 +118,20 @@ async function psContexto(meta) {
     return (anteriores.length ? anteriores[anteriores.length - 1] : lista[0]).tipo_dimens;
   }
 
-  return { meta, months, mesBase, premissas, tipoPara, anoProjecao: Number(fim.slice(0, 4)) };
+  return { meta, months, mesBase, mesBaseDe, mesBasePorOp, premissas, tipoPara, anoProjecao: Number(fim.slice(0, 4)) };
 }
 
 function psColunasMeses(ctx) {
   return ctx.months.map(m => ({ key: m, label: Fmt.mes(m), mes: m }));
 }
 
-// Pares operação x filial que a planilha mostra: os do Cadastro Operações e
-// também os que têm valor gravado mesmo fora dele (o motor usa esse valor,
-// então escondê-lo esconderia parte do cálculo).
-function psParesOperacaoFilial(meta, extras) {
+// Pares operação x filial que a planilha mostra: só os do Cadastro Operações
+// (LEFT a partir do cadastro). Registros fora dele são excluídos ao abrir o
+// arquivo (Store.limparForaDoCadastro), então não há o que esconder.
+function psParesOperacaoFilial(meta) {
   const pares = new Map();
   for (const [op, filiais] of Object.entries(meta.filiaisPorOperacao || {})) {
-    for (const f of filiais) pares.set(`${op}|${f}`, { op, sub: f, foraCadastro: false });
-  }
-  for (const { op, sub } of extras) {
-    const k = `${op}|${sub}`;
-    if (!pares.has(k)) pares.set(k, { op, sub, foraCadastro: true });
+    for (const f of filiais) pares.set(`${op}|${f}`, { op, sub: f });
   }
   const ordemFilial = new Map(meta.filiais.map((f, i) => [f, i]));
   return [...pares.values()].sort((a, b) => a.op.localeCompare(b.op, 'pt-BR')
@@ -148,18 +155,14 @@ function psAbaWide(def) {
       const raw = await Api.get(`/api/raw/${def.table}`);
       // Última linha lida vence (igual ao motor), inclusive entre tipos.
       const efetivo = new Map();
-      const extras = [];
-      for (const r of raw) {
-        efetivo.set(`${r.nom_operacao}|${r.unidade}|${r.referencia}`, r);
-        if (r.valor != null) extras.push({ op: r.nom_operacao, sub: r.unidade });
-      }
-      const rows = psParesOperacaoFilial(ctx.meta, extras).map(p => {
+      for (const r of raw) efetivo.set(`${r.nom_operacao}|${r.unidade}|${r.referencia}`, r);
+      const rows = psParesOperacaoFilial(ctx.meta).map(p => {
         const cells = {};
         for (const m of ctx.months) {
           const r = efetivo.get(`${p.op}|${p.sub}|${m}`);
           cells[m] = { v: r ? r.valor : null, editable: true, tipo: r ? r.tipo_dimens : undefined };
         }
-        return { id: `${p.op}|${p.sub}`, op: p.op, sub: p.sub, foraCadastro: p.foraCadastro, cells };
+        return { id: `${p.op}|${p.sub}`, op: p.op, sub: p.sub, cells };
       });
       return { columns: psColunasMeses(ctx), rows };
     },
@@ -216,7 +219,7 @@ function psAbaDimens(def) {
                 : { v: r[def.key], editable: true, rec: r };
             } else if (proj.has(k)) {
               cells[m] = { v: proj.get(k)[def.key], editable: false, calc: true, title: 'Projetado pelo motor de cálculo a partir do mês-base — ajuste pela guia Cadastro Ajuste Premissas' };
-            } else if (g.sub && ctx.mesBase && m <= ctx.mesBase && !def.dependsOn) {
+            } else if (g.sub && ctx.mesBaseDe(g.op) && m <= ctx.mesBaseDe(g.op) && !def.dependsOn) {
               cells[m] = { v: null, editable: true };
             } else {
               cells[m] = { v: null, editable: false, title: g.sub ? 'Sem projeção para este mês' : 'Operação sem registro de Dimensionamento — use "Novo registro"' };
@@ -256,7 +259,7 @@ function psAbaAjuste(def) {
     spec,
     subLabel: null,
     agg: null,
-    note: 'Ajustes só têm efeito nos meses projetados (depois do mês-base). Os meses reais ficam bloqueados.',
+    note: 'Ajustes só têm efeito nos meses projetados (depois do mês-base de cada operação). Os meses reais ficam bloqueados.',
     async load(ctx) {
       const raw = await Api.get('/api/raw/tb_ajuste_premissas');
       const porChave = new Map(raw.map(r => [`${r.nom_operacao}|${r.referencia}`, r]));
@@ -265,7 +268,8 @@ function psAbaAjuste(def) {
         const cells = {};
         for (const m of ctx.months) {
           const r = porChave.get(`${op}|${m}`);
-          const projetado = ctx.mesBase && m > ctx.mesBase;
+          const base = ctx.mesBaseDe(op);
+          const projetado = base && m > base;
           cells[m] = projetado
             ? { v: r ? r[def.key] : null, editable: true }
             : { v: r ? r[def.key] : null, editable: false, title: 'Mês real (mês-base ou anterior): o ajuste não tem efeito' };
@@ -311,12 +315,11 @@ function psAbaUnitarios() {
     async load(ctx) {
       const raw = await Api.get('/api/raw/tb_unitarios');
       const porChave = new Map(raw.map(r => [`${r.operacao}|${r.filial}`, r]));
-      const extras = raw.filter(r => r.unitario_g3 != null || r.tipo_faturamento).map(r => ({ op: r.operacao, sub: r.filial }));
-      const rows = psParesOperacaoFilial(ctx.meta, extras).map(p => {
+      const rows = psParesOperacaoFilial(ctx.meta).map(p => {
         const r = porChave.get(`${p.op}|${p.sub}`);
         const cells = {};
         for (const c of colunas) cells[c.key] = { v: r ? r[c.key] : null, editable: true };
-        return { id: `${p.op}|${p.sub}`, op: p.op, sub: p.sub, foraCadastro: p.foraCadastro, cells };
+        return { id: `${p.op}|${p.sub}`, op: p.op, sub: p.sub, cells };
       });
       return { columns: colunas, rows };
     },
@@ -355,13 +358,19 @@ const PS_DIMENS_CAMPOS = [
 
 const PS_GUIAS = {
   dimensionamento: {
+    cor: '#2563EB',
+    curto: 'Dimensionamento',
     titulo: 'Dimensionamento',
+    icon: 'sliders-horizontal',
     intro: 'Mês real (mês-base) editável; meses seguintes projetados pelo motor de cálculo e bloqueados.',
     abas: () => PS_DIMENS_CAMPOS.map(psAbaDimens),
     acoes: [{ id: 'novo-dimens', label: 'Novo registro', icon: 'plus', onClick: psNovoRegistroDimens }],
   },
   overstaff: {
+    cor: '#7C3AED',
+    curto: 'Overstaff',
     titulo: 'Premissas Overstaff',
+    icon: 'users',
     abas: () => [
       psAbaWide({ table: 'tb_abs', label: 'Absenteísmo (%)', format: 'percent', decimals: 2, hasTipoDimens: true }),
       psAbaWide({ table: 'tb_to', label: 'Turnover (%)', format: 'percent', decimals: 2, hasTipoDimens: true }),
@@ -372,7 +381,10 @@ const PS_GUIAS = {
     ],
   },
   receita: {
+    cor: '#059669',
+    curto: 'Receita',
     titulo: 'Premissas Receita',
+    icon: 'wallet',
     abas: () => [
       psAbaUnitarios(),
       psAbaWide({ table: 'tb_cprb', label: 'CPRB (%)', format: 'percent', decimals: 2 }),
@@ -381,7 +393,10 @@ const PS_GUIAS = {
     ],
   },
   adicionais: {
+    cor: '#EA580C',
+    curto: 'Adicionais',
     titulo: 'Premissas Adicionais',
+    icon: 'user-plus',
     abas: () => [
       psAbaWide({ table: 'tb_contratacoes_adicionais', label: 'Contratações Adicionais', format: 'number', decimals: 1, hasTipoDimens: true, agg: 'sum' }),
       psAbaWide({ table: 'tb_spam', label: 'Spam Supervisão', format: 'number', decimals: 1 }),
@@ -389,14 +404,20 @@ const PS_GUIAS = {
     ],
   },
   distribuicao: {
+    cor: '#0891B2',
+    curto: 'Distribuição',
     titulo: 'Distribuição (Volume & HC)',
+    icon: 'pie-chart',
     abas: () => [
       psAbaWide({ table: 'tb_distribuicao_volume', label: 'Distribuição de Volume (%)', format: 'percent', decimals: 2, agg: null, subtotal: 'sum', note: 'A linha Total de cada operação precisa fechar 100% em cada mês.' }),
       psAbaWide({ table: 'tb_distribuicao_hc', label: 'Distribuição de HC (%)', format: 'percent', decimals: 2, agg: null, subtotal: 'sum', note: 'A linha Total de cada operação precisa fechar 100% em cada mês.' }),
     ],
   },
   ajustePremissas: {
+    cor: '#DB2777',
+    curto: 'Ajuste',
     titulo: 'Ajuste Premissas',
+    icon: 'trending-up',
     abas: () => [
       psAbaAjuste({ key: 'ajuste_volume', label: 'Ajuste Volume (%)' }),
       psAbaAjuste({ key: 'ajuste_tma', label: 'Ajuste TMA (%)' }),
@@ -408,14 +429,15 @@ const PS_GUIAS = {
 // "Novo registro" do Dimensionamento: cria o registro de um mês real para uma
 // operação (copiando os valores do último registro dela, quando houver). É o
 // caminho para cadastrar uma operação nova ou avançar o mês-base.
-function psNovoRegistroDimens(ctx, recarregar) {
+function psNovoRegistroDimens(ctx, recarregar, opPadrao) {
   openModal('Novo registro de Dimensionamento', (body, close) => {
-    const proximo = ctx.mesBase ? nextMonthStr(ctx.mesBase) : ctx.months[0];
+    const baseIni = (opPadrao && ctx.mesBaseDe(opPadrao)) || ctx.mesBase;
+    const proximo = baseIni ? nextMonthStr(baseIni) : ctx.months[0];
     body.innerHTML = `
       <p class="small">Cria o registro de um mês <strong>real</strong> para a operação, copiando os valores do último registro dela (se houver). Depois é só ajustar os números na planilha.</p>
       <div class="field-grid">
         <label class="field-label">Operação
-          <select class="field-input" id="nd-op">${ctx.meta.operacoes.map(o => `<option>${escapeHtml(o)}</option>`).join('')}</select>
+          <select class="field-input" id="nd-op">${ctx.meta.operacoes.map(o => `<option ${o === opPadrao ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')}</select>
         </label>
         <label class="field-label">Tipo (TIPO_DIMENS)
           <input class="field-input" id="nd-tipo" list="nd-tipos" placeholder="ex: RECEPTIVO">
@@ -442,9 +464,7 @@ function psNovoRegistroDimens(ctx, recarregar) {
       const ultimo = ultimoDaOperacao();
       if (ultimo && !tipoEl.dataset.mexido) tipoEl.value = ultimo.tipo_dimens;
       const mes = mesEl.value ? `${mesEl.value}-01` : null;
-      avisoEl.textContent = mes && ctx.mesBase && mes > ctx.mesBase
-        ? `Atenção: ${Fmt.mes(mes)} fica depois do mês-base atual (${Fmt.mes(ctx.mesBase)}) e passa a ser o novo mês-base. O mês-base é único para todas as operações: a projeção recomeça depois dele, então as operações que não ganharem um registro real em ${Fmt.mes(mes)} ficam sem valor nesse mês.`
-        : '';
+      avisoEl.textContent = psAvisoMesBase(mes, ctx.mesBaseDe(opEl.value));
     }
     opEl.onchange = atualizar;
     mesEl.oninput = atualizar;
@@ -473,51 +493,114 @@ function psNovoRegistroDimens(ctx, recarregar) {
   }, { size: 'form' });
 }
 
+// Texto de aviso ao criar um mês real: o mês-base é por operação, então só
+// a projeção da própria operação muda.
+function psAvisoMesBase(mes, baseOp) {
+  if (!mes || !baseOp || mes <= baseOp) return '';
+  return `${Fmt.mes(mes)} fica depois do mês-base desta operação (${Fmt.mes(baseOp)}) e passa a ser o novo mês-base dela: a projeção desta operação recomeça em ${Fmt.mes(nextMonthStr(mes))}. As demais operações não são afetadas.`;
+}
+
 // ---------- componente da planilha ----------
+
+// Confirmação: usa a janela do próprio app quando existe (window.confirmar,
+// p.ex. no artefato, onde o confirm() nativo é bloqueado); senão o nativo.
+function psConfirmar(msg, opts = {}) {
+  if (typeof window.confirmar === 'function') return window.confirmar(msg, opts);
+  return Promise.resolve(confirm(msg));
+}
+
+// Cabeçalho de mês de um CSV -> 'AAAA-MM-01' (ou null). Aceita o rótulo que a
+// exportação gera ("out/26") e o que o Excel costuma devolver depois de abrir
+// e salvar o arquivo ("out-26", "out/2026", "01/10/2026", "10/2026", "2026-10").
+const PS_MESES_ABREV = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+function psMesDoCabecalho(texto) {
+  const t = String(texto ?? '').trim().toLowerCase().replace(/\.$/, '');
+  const ano = (a) => (a.length === 2 ? `20${a}` : a);
+  const fmt = (y, m) => (m >= 1 && m <= 12 ? `${y}-${String(m).padStart(2, '0')}-01` : null);
+  let m = t.match(/^([a-zç]{3})[a-zç]*\.?[\/\-\s]+(\d{2}|\d{4})$/);
+  if (m) { const i = PS_MESES_ABREV.indexOf(m[1]); return i >= 0 ? fmt(ano(m[2]), i + 1) : null; }
+  m = t.match(/^(\d{4})-(\d{1,2})(-\d{1,2})?$/);
+  if (m) return fmt(m[1], Number(m[2]));
+  m = t.match(/^\d{1,2}\/(\d{1,2})\/(\d{4})$/);
+  if (m) return fmt(m[2], Number(m[1]));
+  m = t.match(/^(\d{1,2})\/(\d{4})$/);
+  if (m) return fmt(m[2], Number(m[1]));
+  return null;
+}
 
 // Alterações pendentes da planilha aberta (app.js consulta antes de trocar de
 // tela, para não descartar nada sem perguntar).
 window.planilhaPendente = null;
 
-async function renderPlanilhaPage(container, meta, guiaId) {
-  const guia = PS_GUIAS[guiaId];
-  const abas = guia.abas();
+// Dois modos:
+// - Todas as operações (rota #cadastro:<grupo>): os grupos (Dimensionamento,
+//   Overstaff, Receita...) numa barra no topo e, abaixo, as abas do grupo.
+// - Uma operação (opts.operacao, tela "Indicadores" da configuração da
+//   operação): todas as abas de cadastro mensal em sequência, coloridas por
+//   grupo, só com as linhas da operação e botões Anterior / Salvar e avançar.
+// opts pode ser só o id do grupo inicial (string), por compatibilidade.
+// Abas que viram formulário na configuração da operação (Dimensionamento e
+// Unitário) não entram na sequência de Indicadores.
+function psItensIndicadores() {
+  return Object.keys(PS_GUIAS)
+    .filter(g => g !== 'dimensionamento')
+    .flatMap(g => PS_GUIAS[g].abas().filter(a => a.key !== 'tb_unitarios').map(aba => ({ guiaId: g, aba })));
+}
+
+async function renderPlanilhaPage(container, meta, opts) {
+  if (!opts || typeof opts !== 'object') opts = { guia: opts };
+  const modoOp = !!opts.operacao;
+  const guiaIds = Object.keys(PS_GUIAS);
+  const abasDe = {};
+  for (const id of guiaIds) abasDe[id] = PS_GUIAS[id].abas();
+  const itensOp = modoOp ? psItensIndicadores() : null;
   const st = {
-    aba: 0,
+    guia: guiaIds.includes(opts.guia) ? opts.guia : guiaIds[0],
+    aba: modoOp ? Math.min(Math.max(Number(opts.aba) || 0, 0), itensOp.length - 1) : 0,
     busca: '',
     filial: '',
     ano: '',
     ctx: null,
     data: null,
-    dirty: new Map(), // `${rowId}||${colKey}` -> texto digitado
-    foco: null,       // { r, c } índices visíveis da última célula focada
+    dirty: new Map(),  // `${rowId}||${colKey}` -> texto digitado
+    opEdicao: null,    // operação em edição: só ela fica editável até salvar/descartar
+    foco: null,        // { r, c } índices visíveis da última célula focada
   };
   window.planilhaPendente = () => st.dirty.size > 0;
 
   container.innerHTML = `
-    <div class="ps">
-      ${guia.intro ? `<p class="small ps-intro">${escapeHtml(guia.intro)}</p>` : ''}
-      <div class="ps-tabs" role="tablist" aria-label="Indicador">
-        ${abas.map((a, i) => `<button type="button" role="tab" class="ps-tab" data-aba="${i}">${escapeHtml(a.label)}</button>`).join('')}
-      </div>
+    <div class="ps${modoOp ? ' ps-compacto' : ''}">
+      ${modoOp ? '' : `<div class="ps-grupos" role="tablist" aria-label="Grupo de cadastro">
+        ${guiaIds.map(id => `<button type="button" role="tab" class="ps-grupo-btn" style="--g:${PS_GUIAS[id].cor}" data-guia="${id}">${Icon(PS_GUIAS[id].icon || 'table')} ${escapeHtml(PS_GUIAS[id].titulo)}</button>`).join('')}
+      </div>`}
+      <div class="ps-tabs" role="tablist" aria-label="Indicador" id="ps-tabs"></div>
+      <p class="small ps-intro" id="ps-intro"></p>
       <div class="ps-toolbar">
-        <div class="search-input ps-busca"><span data-icon="search"></span><input type="text" id="ps-busca" placeholder="Buscar operação…" aria-label="Buscar operação"></div>
+        <div class="search-input ps-busca"${modoOp ? ' style="display:none"' : ''}><span data-icon="search"></span><input type="text" id="ps-busca" placeholder="Buscar operação…" aria-label="Buscar operação"></div>
         <label class="ps-filtro" id="ps-filial-wrap">Filial <select id="ps-filial"></select></label>
         <label class="ps-filtro" id="ps-ano-wrap">Ano <select id="ps-ano"></select></label>
         <span class="small" id="ps-info"></span>
+        <span class="ps-editando" id="ps-editando" role="status" aria-live="polite"></span>
         <span class="ps-spacer"></span>
-        ${(guia.acoes || []).map(a => `<button type="button" id="ps-acao-${a.id}">${Icon(a.icon)} ${escapeHtml(a.label)}</button>`).join('')}
+        <span id="ps-acoes"></span>
         <button type="button" id="ps-replicar" title="Copia o valor da célula selecionada para os meses seguintes da mesma linha">${Icon('arrow-right')} Replicar →</button>
-        <button type="button" class="icon-btn" id="ps-export" title="Exportar a aba para CSV">${Icon('download')}</button>
+        <button type="button" class="icon-btn" id="ps-export" title="Exportar a aba para CSV (serve de modelo para importar)" aria-label="Exportar a aba para CSV">${Icon('download')}</button>
+        <button type="button" id="ps-importar" title="Importar um CSV no mesmo formato da exportação">${Icon('upload')} Importar</button>
         <button type="button" id="ps-descartar">Descartar</button>
         <button type="button" class="primary" id="ps-salvar">${Icon('save')} <span id="ps-salvar-txt">Salvar</span></button>
       </div>
       <div class="ps-note small" id="ps-note"></div>
       <div class="panel ps-wrap"><table class="ps-grid" id="ps-grid"></table></div>
+      ${modoOp ? `<div class="ps-seq">
+        <button type="button" id="ps-ant">${Icon('arrow-right', { className: 'ps-flip' })} Anterior</button>
+        <span class="small" id="ps-pos"></span>
+        <button type="button" class="primary" id="ps-prox"></button>
+      </div>` : ''}
       <div class="ps-legenda small">
         <span><i class="ps-sw ps-sw-dirty"></i>Alterada, ainda não salva</span>
         <span><i class="ps-sw ps-sw-calc"></i>Calculada pelo motor (bloqueada)</span>
         <span><i class="ps-sw ps-sw-ro"></i>Bloqueada</span>
+        ${modoOp ? '' : '<span><i class="ps-sw ps-sw-lock"></i>Outra operação (edite uma por vez)</span>'}
         <span>Dica: cole um bloco copiado do Excel em qualquer célula · Enter/↑/↓ mudam de linha</span>
       </div>
     </div>
@@ -526,7 +609,10 @@ async function renderPlanilhaPage(container, meta, guiaId) {
   const $ = (sel) => container.querySelector(sel);
   const grid = $('#ps-grid');
 
-  const aba = () => abas[st.aba];
+  const lista = () => (modoOp ? itensOp : abasDe[st.guia].map(aba => ({ guiaId: st.guia, aba })));
+  const item = () => lista()[st.aba];
+  const guia = () => PS_GUIAS[item().guiaId];
+  const aba = () => item().aba;
   const specDe = (col) => col.spec || aba().spec;
   const dkey = (row, col) => `${row.id}||${col.key}`;
 
@@ -543,27 +629,57 @@ async function renderPlanilhaPage(container, meta, guiaId) {
     if (st.dirty.has(k)) return psToRaw(st.dirty.get(k), specDe(col));
     return row.cells[col.key]?.v ?? null;
   }
+  function limparPendentes() {
+    st.dirty.clear();
+    st.opEdicao = null;
+  }
+
+  // Barra de grupos + abas do grupo (redesenhada ao trocar de grupo).
+  function desenharAbas() {
+    container.querySelectorAll('.ps-grupo-btn').forEach(b => {
+      const ativo = b.dataset.guia === st.guia;
+      b.classList.toggle('active', ativo);
+      b.setAttribute('aria-selected', ativo ? 'true' : 'false');
+    });
+    $('#ps-tabs').innerHTML = lista().map((it, i) => {
+      const g = PS_GUIAS[it.guiaId];
+      // Modo operação: botões arredondados na cor do grupo (o grupo fica na
+      // legenda de cores e no title); o selecionado fica preenchido.
+      return `<button type="button" role="tab" class="ps-tab ${modoOp ? 'ps-pill' : 'ps-tab-cor'}${i === st.aba ? ' active' : ''}" style="--g:${g.cor}" aria-selected="${i === st.aba}" data-aba="${i}" title="${escapeHtml(g.titulo)}">${escapeHtml(it.aba.label)}</button>`;
+    }).join('');
+    $('#ps-intro').textContent = modoOp ? '' : (guia().intro || '');
+    if (modoOp) {
+      const ultimo = st.aba === itensOp.length - 1;
+      $('#ps-pos').textContent = `Indicador ${st.aba + 1} de ${itensOp.length} · ${guia().titulo}`;
+      $('#ps-ant').disabled = st.aba === 0;
+      $('#ps-prox').innerHTML = ultimo ? `${Icon('check')} Salvar e concluir` : `Salvar e avançar ${Icon('arrow-right')}`;
+      applyIcons($('.ps-seq'));
+    }
+    $('#ps-acoes').innerHTML = (guia().acoes || []).map(a => `<button type="button" data-acao="${a.id}">${Icon(a.icon)} ${escapeHtml(a.label)}</button>`).join('');
+    applyIcons($('#ps-acoes'));
+  }
 
   async function carregar() {
     grid.innerHTML = '<tbody><tr><td><div class="empty-state">Carregando…</div></td></tr></tbody>';
     st.ctx = await psContexto(meta);
     st.data = await aba().load(st.ctx);
+    if (modoOp) st.data.rows = st.data.rows.filter(r => r.op === opts.operacao);
     st.foco = null;
-    container.querySelectorAll('.ps-tab').forEach((b, i) => {
-      b.classList.toggle('active', i === st.aba);
-      b.setAttribute('aria-selected', i === st.aba ? 'true' : 'false');
-    });
     // Filtros que dependem da aba.
     const filiais = [...new Set(st.data.rows.map(r => r.sub))].filter(Boolean);
-    $('#ps-filial-wrap').style.display = aba().subLabel === 'Filial' ? '' : 'none';
-    if (aba().subLabel !== 'Filial') st.filial = '';
+    $('#ps-filial-wrap').style.display = aba().subLabel === 'Filial' && !modoOp ? '' : 'none';
+    if (aba().subLabel !== 'Filial' || !filiais.includes(st.filial)) st.filial = '';
     $('#ps-filial').innerHTML = `<option value="">Todas</option>${filiais.map(f => `<option ${f === st.filial ? 'selected' : ''}>${escapeHtml(f)}</option>`).join('')}`;
     const anos = [...new Set(st.data.columns.filter(c => c.mes).map(c => c.mes.slice(0, 4)))];
     $('#ps-ano-wrap').style.display = anos.length > 1 ? '' : 'none';
     if (!anos.includes(st.ano)) st.ano = '';
     $('#ps-ano').innerHTML = `<option value="">Todos</option>${anos.map(a => `<option ${a === st.ano ? 'selected' : ''}>${a}</option>`).join('')}`;
     const notas = [aba().note];
-    if (st.ctx.mesBase && !aba().semMeses) notas.push(`Mês-base (último mês real): ${Fmt.mes(st.ctx.mesBase)}.`);
+    if (!aba().semMeses) {
+      const baseOp = modoOp ? st.ctx.mesBaseDe(opts.operacao) : null;
+      if (baseOp) notas.push(`Mês-base desta operação (último mês real): ${Fmt.mes(baseOp)}.`);
+      else if (!modoOp && st.ctx.mesBase) notas.push('Mês-base por operação: o último mês real de cada uma.');
+    }
     $('#ps-note').textContent = notas.filter(Boolean).join(' ');
     desenhar();
   }
@@ -600,9 +716,13 @@ async function renderPlanilhaPage(container, meta, guiaId) {
     const temMeses = !a.semMeses;
     const colLinha = temMeses && a.agg;
     const nomeAgg = a.agg === 'sum' ? 'Total' : 'Média';
+    // Modo operação: sem a coluna Operação (redundante — a tela já é da
+    // operação); a 1ª coluna é a filial/tipo, ou o nome do indicador.
+    const mostraOp = !modoOp;
+    const rotuloSub = a.subLabel || (modoOp ? 'Indicador' : null);
     let html = `<thead><tr>
-      <th scope="col" class="ps-c-op">Operação</th>
-      ${a.subLabel ? `<th scope="col" class="ps-c-sub">${a.subLabel}</th>` : ''}
+      ${mostraOp ? '<th scope="col" class="ps-c-op">Operação</th>' : ''}
+      ${rotuloSub ? `<th scope="col" class="ps-c-sub">${rotuloSub}</th>` : ''}
       ${cols.map(c => `<th scope="col" class="ps-c-val">${escapeHtml(c.label)}</th>`).join('')}
       ${colLinha ? `<th scope="col" class="ps-c-val ps-c-agg">${nomeAgg}</th>` : ''}
     </tr></thead><tbody>`;
@@ -611,26 +731,56 @@ async function renderPlanilhaPage(container, meta, guiaId) {
     }
     rows.forEach((row, r) => {
       const inicioGrupo = r === 0 || rows[r - 1].op !== row.op;
+      // Operação com mais de uma linha (várias filiais/tipos): o nome aparece
+      // uma vez só, numa célula mesclada que cobre todas as linhas dela (e a
+      // linha Total, quando a aba tem subtotal).
+      let celulaOp = '';
+      if (inicioGrupo && mostraOp) {
+        let fim = r + 1;
+        while (fim < rows.length && rows[fim].op === row.op) fim++;
+        const linhas = fim - r;
+        const span = linhas + (a.subtotal ? 1 : 0);
+        celulaOp = `<th scope="rowgroup" class="ps-c-op${span > 1 ? ' ps-mesclada' : ''}" rowspan="${span}" title="${escapeHtml(row.op)}">${escapeHtml(row.op)}</th>`;
+      }
       html += `<tr class="${inicioGrupo ? 'ps-grupo' : ''}" data-row="${r}">
-        <th scope="row" class="ps-c-op">${inicioGrupo ? escapeHtml(row.op) : ''}</th>
-        ${a.subLabel ? `<td class="ps-c-sub">${escapeHtml(row.sub)}${row.foraCadastro ? ' <span class="ps-tag" title="Esta filial não está no Cadastro Operações para esta operação, mas tem valor gravado — e o motor de cálculo usa esse valor.">fora do cadastro</span>' : ''}</td>` : ''}
+        ${celulaOp}
+        ${rotuloSub ? `<td class="ps-c-sub">${escapeHtml(a.subLabel ? row.sub : a.label)}</td>` : ''}
         ${cols.map((col, c) => celulaHtml(row, col, r, c)).join('')}
         ${colLinha ? `<td class="ps-agg" data-agg-row="${r}"></td>` : ''}
       </tr>`;
       const fimGrupo = r === rows.length - 1 || rows[r + 1].op !== row.op;
       if (a.subtotal && fimGrupo) {
-        html += `<tr class="ps-subtotal" data-sub-op="${escapeHtml(row.op)}"><th scope="row" class="ps-c-op">Total</th><td class="ps-c-sub"></td>
+        html += `<tr class="ps-subtotal" data-sub-op="${escapeHtml(row.op)}"><td class="ps-c-sub"><strong>Total</strong></td>
           ${cols.map((col, c) => `<td class="ps-agg" data-sub-c="${c}"></td>`).join('')}</tr>`;
       }
     });
     html += '</tbody>';
     if (temMeses && a.agg && rows.length) {
-      html += `<tfoot><tr><th scope="row" class="ps-c-op">${nomeAgg} do mês</th>${a.subLabel ? '<td class="ps-c-sub"></td>' : ''}
+      html += `<tfoot><tr>${mostraOp ? `<th scope="row" class="ps-c-op">${nomeAgg} do mês</th>${rotuloSub ? '<td class="ps-c-sub"></td>' : ''}` : `<th scope="row" class="ps-c-sub">${nomeAgg} do mês</th>`}
         ${cols.map((col, c) => `<td class="ps-agg" data-foot-c="${c}"></td>`).join('')}<td class="ps-agg" data-foot-all></td></tr></tfoot>`;
     }
     grid.innerHTML = html;
+    aplicarBloqueio();
     atualizarAgregados();
     atualizarBarra();
+  }
+
+  // Uma operação por vez: enquanto houver alteração pendente numa operação,
+  // as células das outras ficam travadas até Salvar ou Descartar.
+  function aplicarBloqueio() {
+    const rows = visibleRows();
+    grid.querySelectorAll('.ps-in').forEach(el => {
+      const row = rows[Number(el.dataset.r)];
+      const travada = !!st.opEdicao && row.op !== st.opEdicao;
+      el.disabled = travada;
+      const td = el.closest('td');
+      td.classList.toggle('ps-lock', travada);
+      if (travada) td.title = `Salve ou descarte as alterações de ${st.opEdicao} para editar outra operação`;
+      else td.removeAttribute('title');
+    });
+    const chip = $('#ps-editando');
+    chip.innerHTML = st.opEdicao ? `${Icon('pencil')} Editando: <strong>${escapeHtml(st.opEdicao)}</strong>` : '';
+    if (st.opEdicao) applyIcons(chip);
   }
 
   function atualizarAgregados() {
@@ -674,8 +824,11 @@ async function renderPlanilhaPage(container, meta, guiaId) {
     $('#ps-salvar-txt').textContent = n ? `Salvar alterações (${n})` : 'Salvar';
     $('#ps-salvar').disabled = !n;
     $('#ps-descartar').disabled = !n;
+    $('#ps-importar').disabled = n > 0;
+    $('#ps-importar').title = n ? 'Salve ou descarte as alterações antes de importar' : 'Importar um CSV no mesmo formato da exportação';
     const rows = visibleRows();
-    $('#ps-info').textContent = `${rows.length} linha(s)`;
+    const ops = new Set(rows.map(r => r.op)).size;
+    $('#ps-info').textContent = modoOp ? `${rows.length} linha(s)` : `${ops} operação(ões) · ${rows.length} linha(s)`;
   }
 
   // Marca/desmarca a célula como alterada comparando com o valor original.
@@ -687,6 +840,11 @@ async function renderPlanilhaPage(container, meta, guiaId) {
     const col = visibleCols()[c];
     const spec = specDe(col);
     const original = psFormat(row.cells[col.key]?.v, spec);
+    if (st.opEdicao && row.op !== st.opEdicao) {
+      // Não deveria acontecer (a célula fica desabilitada), mas por garantia.
+      el.value = original;
+      return;
+    }
     const k = dkey(row, col);
     const igual = el.value === original || (spec.format !== 'select' && psToRaw(el.value, spec) === (row.cells[col.key]?.v ?? null));
     if (igual) st.dirty.delete(k);
@@ -695,12 +853,17 @@ async function renderPlanilhaPage(container, meta, guiaId) {
     td.classList.toggle('ps-dirty', !igual);
     const raw = psToRaw(el.value, spec);
     td.classList.toggle('ps-invalid', typeof raw === 'number' && Number.isNaN(raw));
+    const antes = st.opEdicao;
+    st.opEdicao = st.dirty.size ? (st.opEdicao || row.op) : null;
+    if (st.opEdicao !== antes) aplicarBloqueio();
     atualizarAgregados();
     atualizarBarra();
   }
 
+  // Célula editável (e não travada por outra operação em edição).
   function inputEm(r, c) {
-    return grid.querySelector(`.ps-in[data-r="${r}"][data-c="${c}"]`);
+    const el = grid.querySelector(`.ps-in[data-r="${r}"][data-c="${c}"]`);
+    return el && !el.disabled ? el : null;
   }
 
   // Próxima célula editável na mesma coluna (pula linhas bloqueadas).
@@ -717,6 +880,11 @@ async function renderPlanilhaPage(container, meta, guiaId) {
   grid.addEventListener('change', (e) => { if (e.target.tagName === 'SELECT' && e.target.classList.contains('ps-in')) registrarEdicao(e.target); });
   grid.addEventListener('mousedown', (e) => {
     if (e.target.classList.contains('ps-in')) st.foco = { r: Number(e.target.dataset.r), c: Number(e.target.dataset.c) };
+  });
+  grid.addEventListener('click', (e) => {
+    if (e.target.closest('td.ps-lock')) {
+      toast(`Uma operação por vez: salve ou descarte as alterações de ${st.opEdicao} antes de editar outra.`, true);
+    }
   });
   grid.addEventListener('focusin', (e) => {
     if (!e.target.classList.contains('ps-in')) return;
@@ -736,8 +904,8 @@ async function renderPlanilhaPage(container, meta, guiaId) {
     }
   });
   // Colar bloco do Excel (tabulação entre colunas, quebra de linha entre
-  // linhas): preenche a partir da célula colada; células bloqueadas são
-  // puladas, mas contam posição — o bloco não "escorrega" para o lado.
+  // linhas): preenche a partir da célula colada; células bloqueadas (ou de
+  // outra operação) são puladas, mas contam posição — o bloco não "escorrega".
   grid.addEventListener('paste', (e) => {
     const el = e.target;
     if (!el.classList.contains('ps-in')) return;
@@ -759,7 +927,7 @@ async function renderPlanilhaPage(container, meta, guiaId) {
       });
     });
     toast(puladas
-      ? `${aplicadas} célula(s) colada(s); ${puladas} ignorada(s) (bloqueadas ou fora da grade).`
+      ? `${aplicadas} célula(s) colada(s); ${puladas} ignorada(s) (bloqueadas, de outra operação ou fora da grade).`
       : `${aplicadas} célula(s) colada(s). Confira e clique em Salvar.`);
   });
 
@@ -780,7 +948,9 @@ async function renderPlanilhaPage(container, meta, guiaId) {
     toast(n ? `Valor replicado em ${n} mês(es). Confira e clique em Salvar.` : 'Não há meses editáveis à direita desta célula.', !n);
   };
 
-  $('#ps-salvar').onclick = async () => {
+  // Grava as alterações pendentes; devolve true se gravou (ou não havia nada).
+  async function salvar() {
+    if (!st.dirty.size) return true;
     const changes = [];
     const erros = [];
     for (const [k, texto] of st.dirty) {
@@ -795,56 +965,186 @@ async function renderPlanilhaPage(container, meta, guiaId) {
       }
       changes.push({ row, col, cell: row.cells[col.key] || {}, value });
     }
-    if (erros.length) { showImportErrors('Há células com valor inválido', erros); return; }
+    if (erros.length) { showImportErrors('Há células com valor inválido', erros); return false; }
     const btn = $('#ps-salvar');
     btn.disabled = true;
     $('#ps-salvar-txt').textContent = 'Salvando…';
     try {
       await aba().save(changes, st.ctx);
-      st.dirty.clear();
+      limparPendentes();
       toast(`${changes.length} célula(s) salva(s).`);
       await carregar();
+      return true;
     } catch (e) {
       toast('Erro ao salvar: ' + e.message, true);
       atualizarBarra();
+      return false;
     }
-  };
+  }
+  $('#ps-salvar').onclick = salvar;
 
-  $('#ps-descartar').onclick = () => {
-    if (!st.dirty.size || !confirm(`Descartar ${st.dirty.size} alteração(ões) não salva(s)?`)) return;
-    st.dirty.clear();
+  if (modoOp) {
+    $('#ps-ant').onclick = async () => {
+      if (st.aba === 0 || !(await podeSair())) return;
+      st.aba--;
+      desenharAbas();
+      await carregar();
+    };
+    $('#ps-prox').onclick = async () => {
+      if (!(await salvar())) return;
+      if (st.aba === itensOp.length - 1) { if (opts.onFim) opts.onFim(); return; }
+      st.aba++;
+      desenharAbas();
+      await carregar();
+      container.scrollIntoView({ block: 'start' });
+    };
+  }
+
+  $('#ps-descartar').onclick = async () => {
+    if (!st.dirty.size) return;
+    if (!(await psConfirmar(`Descartar ${st.dirty.size} alteração(ões) não salva(s) de ${st.opEdicao}?`, { ok: 'Descartar', perigo: true }))) return;
+    limparPendentes();
     desenhar();
   };
 
-  $('#ps-export').onclick = () => {
+  function linhasExportacao() {
     const cols = visibleCols();
     const a = aba();
     const linhas = [['Operação', ...(a.subLabel ? [a.subLabel] : []), ...cols.map(c => c.label)]];
     for (const row of visibleRows()) {
       linhas.push([row.op, ...(a.subLabel ? [row.sub] : []), ...cols.map(c => psFormat(valorAtual(row, c), specDe(c)))]);
     }
-    ExportUtil.downloadCsv(sanitizeFileName(`${guia.titulo}_${a.label}.csv`.replace(/\s+/g, '_')), linhas);
+    return linhas;
+  }
+  $('#ps-export').onclick = () => {
+    ExportUtil.downloadCsv(sanitizeFileName(`${guia().titulo}_${aba().label}.csv`.replace(/\s+/g, '_')), linhasExportacao());
   };
 
-  container.querySelectorAll('.ps-tab').forEach(btn => {
-    btn.onclick = async () => {
-      const i = Number(btn.dataset.aba);
-      if (i === st.aba) return;
-      if (st.dirty.size && !confirm(`Há ${st.dirty.size} alteração(ões) não salva(s) nesta aba. Trocar de aba e descartá-las?`)) return;
-      st.dirty.clear();
-      st.aba = i;
+  // Importar: CSV no mesmo formato da exportação (Operação; Filial/Tipo; um
+  // mês por coluna). Célula vazia no arquivo = não mexe. Células bloqueadas
+  // (projetadas pelo motor, meses reais do Ajuste...) são ignoradas e
+  // contadas no resumo. Grava direto, depois de confirmar — é a forma de
+  // atualizar várias operações de uma vez.
+  async function importar() {
+    if (st.dirty.size) { toast('Salve ou descarte as alterações antes de importar.', true); return; }
+    const file = await pickFile('.csv,text/csv');
+    if (!file) return;
+    const a = aba();
+    const titulo = `Erros na planilha · ${a.label}`;
+    const linhas = ExportUtil.parseCsv(await file.text()).filter(l => l.some(c => String(c ?? '').trim() !== ''));
+    if (linhas.length < 2) { showImportErrors(titulo, ['O arquivo não tem linhas de dados (a 1ª linha é o cabeçalho).']); return; }
+
+    const norm = (s) => String(s ?? '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+    const cab = linhas[0].map(norm);
+    const erros = [];
+    const iOp = cab.indexOf('operacao');
+    const iSub = a.subLabel ? cab.indexOf(norm(a.subLabel)) : -1;
+    if (iOp < 0) erros.push('Falta a coluna "Operação".');
+    if (a.subLabel && iSub < 0) erros.push(`Falta a coluna "${a.subLabel}".`);
+    const colunaDe = new Map(); // índice no arquivo -> coluna da aba
+    linhas[0].forEach((bruto, i) => {
+      if (i === iOp || i === iSub || !String(bruto ?? '').trim()) return;
+      const t = norm(bruto);
+      if (t === 'total' || t === 'media') return; // coluna de agregado: informativa
+      const mes = psMesDoCabecalho(bruto);
+      const col = st.data.columns.find(c => (mes && c.mes === mes) || norm(c.label) === t);
+      if (!col) { erros.push(`Coluna ${i + 1}: "${String(bruto).trim()}" não é um mês/campo desta aba.`); return; }
+      if ([...colunaDe.values()].includes(col)) { erros.push(`Coluna "${col.label}" aparece mais de uma vez.`); return; }
+      colunaDe.set(i, col);
+    });
+    if (!colunaDe.size && !erros.length) erros.push('Nenhuma coluna de mês/campo reconhecida no cabeçalho.');
+    if (erros.length) { showImportErrors(titulo, erros); return; }
+
+    const changes = [];
+    const vistos = new Set();
+    const operacoes = new Set();
+    let bloqueadas = 0;
+    let iguais = 0;
+    for (let i = 1; i < linhas.length; i++) {
+      const lin = linhas[i];
+      const linhaNo = i + 1;
+      const op = String(lin[iOp] ?? '').trim();
+      const sub = a.subLabel ? String(lin[iSub] ?? '').trim() : '';
+      if (!op) { erros.push(`Linha ${linhaNo}: "Operação" em branco.`); continue; }
+      const row = st.data.rows.find(x => norm(x.op) === norm(op) && (!a.subLabel || norm(x.sub) === norm(sub)));
+      if (!row) {
+        erros.push(`Linha ${linhaNo}: ${op}${a.subLabel ? ' · ' + sub : ''} não existe nesta aba${a.subLabel === 'Filial' ? ' (confira o Cadastro Operações)' : ''}.`);
+        continue;
+      }
+      if (vistos.has(row.id)) { erros.push(`Linha ${linhaNo}: ${op}${a.subLabel ? ' · ' + sub : ''} repetida no arquivo.`); continue; }
+      vistos.add(row.id);
+      for (const [idx, col] of colunaDe) {
+        const texto = String(lin[idx] ?? '').trim();
+        if (!texto) continue;
+        const cell = row.cells[col.key];
+        if (!cell || !cell.editable) { bloqueadas++; continue; }
+        const spec = specDe(col);
+        const value = psToRaw(texto, spec);
+        if (typeof value === 'number' && Number.isNaN(value)) {
+          erros.push(`Linha ${linhaNo}, ${col.label}: "${texto}" não é um número.`);
+          continue;
+        }
+        if (spec.format === 'select' && value != null && !spec.options.includes(value)) {
+          erros.push(`Linha ${linhaNo}, ${col.label}: "${texto}" não é válido (use: ${spec.options.join(', ')}).`);
+          continue;
+        }
+        const atual = cell.v ?? null;
+        if (value === atual || (typeof value === 'number' && typeof atual === 'number' && Math.abs(value - atual) < 1e-9)) { iguais++; continue; }
+        changes.push({ row, col, cell, value });
+        operacoes.add(row.op);
+      }
+    }
+    if (erros.length) { showImportErrors(titulo, erros); return; }
+    if (!changes.length) {
+      toast(`Nada a importar: nenhum valor diferente do que já está gravado${bloqueadas ? ` (${bloqueadas} célula(s) bloqueada(s) ignorada(s))` : ''}.`, true);
+      return;
+    }
+    const resumo = `Importar ${changes.length} célula(s) em ${operacoes.size} operação(ões) na aba "${a.label}"?`
+      + (iguais ? ` ${iguais} valor(es) já iguais ficam como estão.` : '')
+      + (bloqueadas ? ` ${bloqueadas} célula(s) bloqueada(s) (calculadas pelo motor ou sem efeito) serão ignoradas.` : '');
+    if (!(await psConfirmar(resumo, { ok: 'Importar' }))) return;
+    try {
+      await a.save(changes, st.ctx);
+      toast(`${changes.length} célula(s) importada(s) em ${operacoes.size} operação(ões).`);
       await carregar();
-    };
+    } catch (e) { toast('Erro ao importar: ' + e.message, true); }
+  }
+  $('#ps-importar').onclick = importar;
+
+  async function podeSair() {
+    if (!st.dirty.size) return true;
+    if (!(await psConfirmar(`Há ${st.dirty.size} alteração(ões) não salva(s) de ${st.opEdicao}. Trocar de aba e descartá-las?`, { ok: 'Trocar de aba', perigo: true }))) return false;
+    limparPendentes();
+    return true;
+  }
+  container.querySelector('.ps-grupos')?.addEventListener('click', async (e) => {
+    const btn = e.target.closest('.ps-grupo-btn');
+    if (!btn || btn.dataset.guia === st.guia || !(await podeSair())) return;
+    st.guia = btn.dataset.guia;
+    st.aba = 0;
+    desenharAbas();
+    await carregar();
+  });
+  $('#ps-tabs').addEventListener('click', async (e) => {
+    const btn = e.target.closest('.ps-tab');
+    if (!btn) return;
+    const i = Number(btn.dataset.aba);
+    if (i === st.aba || !(await podeSair())) return;
+    st.aba = i;
+    desenharAbas();
+    await carregar();
+  });
+  $('#ps-acoes').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-acao]');
+    if (!btn) return;
+    if (st.dirty.size) { toast('Salve ou descarte as alterações antes.', true); return; }
+    const acao = (guia().acoes || []).find(x => x.id === btn.dataset.acao);
+    if (acao) acao.onClick(st.ctx, carregar);
   });
   $('#ps-busca').oninput = (e) => { st.busca = e.target.value; st.foco = null; desenhar(); };
   $('#ps-filial').onchange = (e) => { st.filial = e.target.value; st.foco = null; desenhar(); };
   $('#ps-ano').onchange = (e) => { st.ano = e.target.value; st.foco = null; desenhar(); };
-  for (const acao of guia.acoes || []) {
-    $(`#ps-acao-${acao.id}`).onclick = () => {
-      if (st.dirty.size) { toast('Salve ou descarte as alterações antes.', true); return; }
-      acao.onClick(st.ctx, carregar);
-    };
-  }
 
+  desenharAbas();
   await carregar();
 }

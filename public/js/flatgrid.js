@@ -92,8 +92,9 @@ async function renderFlatGrid(container, table, meta) {
       delBtn.onclick = async () => {
         if (!confirm('Excluir este registro?')) return;
         try {
-          await Api.del(`/api/flat/${table}`, rec);
-          toast('Registro excluído.');
+          const res = await Api.del(`/api/flat/${table}`, rec);
+          const extra = res && res.limpeza && res.limpeza.total ? ` ${res.limpeza.total} registro(s) de premissa dessa operação/filial também foram excluídos.` : '';
+          toast('Registro excluído.' + extra);
           await recarregar();
         } catch (e) { toast('Erro ao excluir: ' + e.message, true); }
       };

@@ -81,16 +81,6 @@ function monthlyStats(porMes, key, pesos) {
   return { media: den > 0 ? num / den : 0, max: Math.max(...vals), min: Math.min(...vals) };
 }
 
-function kpiSubStats(stats, format) {
-  return `
-    <div class="kpi-sub">
-      <div class="kpi-sub-row"><span>Média/Mês</span><span>${Fmt.display(stats.media, format)}</span></div>
-      <div class="kpi-sub-row"><span>Máximo</span><span>${Fmt.display(stats.max, format)}</span></div>
-      <div class="kpi-sub-row"><span>Mínimo</span><span>${Fmt.display(stats.min, format)}</span></div>
-    </div>
-  `;
-}
-
 // Repopula um <select> de filtro preservando a seleção atual quando ela
 // ainda é válida no novo conjunto de opções (filtros "relativos": mudar um
 // nível recalcula o que os demais podem oferecer). Retorna true se a seleção
@@ -105,197 +95,30 @@ function repopulateFilterSelect(selectEl, options, allLabel) {
   return !stillValid;
 }
 
-// ---------------------------------------------------------------
-// Gráfico de linhas mensal (sem dependências externas) — usado pelas visões
-// Headcount / Volume (Chamadas) / TMA / Receita Bruta / Absenteísmo /
-// Turnover / Férias / Folga x mês do Painel Gerencial.
-// ---------------------------------------------------------------
-function niceCeil(n) {
-  if (!(n > 0)) return 1;
-  const exp = Math.floor(Math.log10(n));
-  const base = Math.pow(10, exp);
-  const f = n / base;
-  const niceF = f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10;
-  return niceF * base;
-}
+// Os gráficos do Painel Gerencial ficam em graficos.js (React + Chart.js).
 
-// Rótulo de eixo/dado "dinâmico": abrevia valores grandes de moeda/número
-// (mil/mi) em vez de imprimir o número cheio, para caber no eixo e nos
-// rótulos de dado sem depender do tamanho absoluto dos valores do período.
-// Percentual e decimal já são compactos por natureza — mantém Fmt.display.
-function formatAxisValue(v, format) {
-  if (format === 'percent' || format === 'decimal1') return Fmt.display(v, format);
-  const prefix = format === 'currency' ? 'R$ ' : '';
-  const abs = Math.abs(v);
-  if (abs >= 1e6) return prefix + (v / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mi';
-  if (abs >= 1e3) return prefix + (v / 1e3).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mil';
-  return prefix + v.toLocaleString('pt-BR', { maximumFractionDigits: 0 });
-}
-
-function renderLineChart(container, { title, color, data, valueLabel, format }) {
-  const W = 640, H = 280;
-  const padL = 60, padR = 16, padT = 28, padB = 30;
-  const plotW = W - padL - padR;
-  const plotH = H - padT - padB;
-  const maxVal = niceCeil(Math.max(1, ...data.map(d => d.valor)));
-  const n = data.length || 1;
-  const slot = plotW / n;
-
-  const yOf = (v) => padT + plotH * (1 - v / maxVal);
-  const xOf = (i) => padL + i * slot + slot / 2;
-  const ticks = [0, maxVal / 2, maxVal];
-
-  const gridlines = ticks.map(t => `<line x1="${padL}" y1="${yOf(t).toFixed(1)}" x2="${W - padR}" y2="${yOf(t).toFixed(1)}" class="chart-gridline" />`).join('');
-  const yLabels = ticks.map(t => `<text x="${padL - 8}" y="${(yOf(t) + 3).toFixed(1)}" class="chart-axis-label" text-anchor="end">${formatAxisValue(t, format)}</text>`).join('');
-
-  const points = data.map((d, i) => ({ x: xOf(i), y: yOf(d.valor), d }));
-  const linePoints = points.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
-
-  const dots = points.map(p => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.5" fill="${color}" data-mes="${p.d.mes}" data-valor="${p.d.valor}" class="chart-dot"></circle>`).join('');
-
-  const dataLabels = points.map(p => `<text x="${p.x.toFixed(1)}" y="${Math.max(11, p.y - 10).toFixed(1)}" text-anchor="middle" class="chart-data-label">${formatAxisValue(p.d.valor, format)}</text>`).join('');
-
-  const xLabels = data.map((d, i) => {
-    const x = xOf(i);
-    return `<text x="${x.toFixed(1)}" y="${H - padB + 18}" class="chart-axis-label" text-anchor="middle">${Fmt.mes(d.mes)}</text>`;
-  }).join('');
-
-  container.innerHTML = `
-    <div class="chart-title">${escapeHtml(title)}</div>
-    <div class="chart-wrap">
-      <svg viewBox="0 0 ${W} ${H}" class="chart-svg" preserveAspectRatio="xMidYMid meet">
-        ${gridlines}
-        <line x1="${padL}" y1="${(padT + plotH).toFixed(1)}" x2="${W - padR}" y2="${(padT + plotH).toFixed(1)}" class="chart-baseline" />
-        ${yLabels}
-        <polyline points="${linePoints}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" class="chart-line"></polyline>
-        ${dots}
-        ${dataLabels}
-        ${xLabels}
-      </svg>
-      <div class="chart-tooltip" style="display:none"></div>
-    </div>
-  `;
-
-  const tooltip = container.querySelector('.chart-tooltip');
-  const wrap = container.querySelector('.chart-wrap');
-  container.querySelectorAll('circle[data-mes]').forEach(el => {
-    el.addEventListener('mouseenter', () => { tooltip.style.display = 'block'; });
-    el.addEventListener('mousemove', (e) => {
-      const rect = wrap.getBoundingClientRect();
-      tooltip.textContent = `${Fmt.mes(el.dataset.mes)} · ${valueLabel(Number(el.dataset.valor))}`;
-      tooltip.style.left = (e.clientX - rect.left + 12) + 'px';
-      tooltip.style.top = (e.clientY - rect.top - 28) + 'px';
-    });
-    el.addEventListener('mouseleave', () => { tooltip.style.display = 'none'; });
-  });
-}
-
-// Retângulo com cantos arredondados só no topo — usado pelo segmento de
-// cima de cada coluna empilhada (o(s) de baixo ficam retos, pra "encaixar"
-// visualmente sem sobra entre os segmentos).
-function roundedTopRectPath(x, y, w, h, r) {
-  if (h <= 0) return '';
-  const rr = Math.min(r, w / 2, h);
-  return `M${x},${y + h} L${x},${y + rr} Q${x},${y} ${x + rr},${y} L${x + w - rr},${y} Q${x + w},${y} ${x + w},${y + rr} L${x + w},${y + h} Z`;
-}
-
-// Número "cheio", sem separador de milhar (nem o ponto do pt-BR, nem a
-// abreviação "mil"/"mi" de formatAxisValue) — usado nos rótulos de dado das
-// colunas empilhadas, a pedido: cada categoria e o total devem aparecer com
-// o valor exato, sem agrupamento.
-function formatPlainNumber(v) {
-  return String(Math.round(v));
-}
-
-// Colunas empilhadas mensais — usado pela visão Headcount x FTE Financeiro
-// x Mês do Painel Gerencial (cada mês soma os valores de `series` numa
-// única coluna, com legenda abaixo do eixo X).
-function renderStackedBarChart(container, { title, series, data, format, valueLabel }) {
-  const W = 640, H = 300;
-  const padL = 60, padR = 16, padT = 28, padB = 58;
-  const plotW = W - padL - padR;
-  const plotH = H - padT - padB;
-  const totals = data.map(d => series.reduce((s, ser) => s + Math.max(0, d[ser.key] || 0), 0));
-  const maxVal = niceCeil(Math.max(1, ...totals));
-  const n = data.length || 1;
-  const slot = plotW / n;
-  const barW = Math.min(32, slot * 0.6);
-
-  const yOf = (v) => padT + plotH * (1 - v / maxVal);
-  const ticks = [0, maxVal / 2, maxVal];
-
-  const gridlines = ticks.map(t => `<line x1="${padL}" y1="${yOf(t).toFixed(1)}" x2="${W - padR}" y2="${yOf(t).toFixed(1)}" class="chart-gridline" />`).join('');
-  const yLabels = ticks.map(t => `<text x="${padL - 8}" y="${(yOf(t) + 3).toFixed(1)}" class="chart-axis-label" text-anchor="end">${formatAxisValue(t, format)}</text>`).join('');
-
-  let barsSvg = '';
-  let segLabelsSvg = '';
-  let totalLabelsSvg = '';
-  data.forEach((d, i) => {
-    const x = padL + i * slot + (slot - barW) / 2;
-    let cumulative = 0;
-    series.forEach((ser, si) => {
-      const val = Math.max(0, d[ser.key] || 0);
-      const y0 = yOf(cumulative);
-      const y1 = yOf(cumulative + val);
-      const h = Math.max(0, y0 - y1);
-      if (h > 0) {
-        const isTop = si === series.length - 1;
-        const path = isTop
-          ? roundedTopRectPath(x, y1, barW, h, 4)
-          : `M${x},${y0} L${x},${y1} L${x + barW},${y1} L${x + barW},${y0} Z`;
-        barsSvg += `<path d="${path}" fill="${ser.color}" data-mes="${d.mes}" data-valor="${val}" data-label="${escapeHtml(ser.label)}" class="chart-stack-seg"></path>`;
-        // Rótulo de cada categoria no centro do próprio segmento, sempre —
-        // mesmo quando o segmento é fino, melhor um número apertado do que
-        // faltando a categoria.
-        const cy = (y0 + y1) / 2;
-        segLabelsSvg += `<text x="${(x + barW / 2).toFixed(1)}" y="${(cy + 3).toFixed(1)}" text-anchor="middle" class="chart-stack-label">${formatPlainNumber(val)}</text>`;
-      }
-      cumulative += val;
-    });
-    const totalY = yOf(cumulative);
-    totalLabelsSvg += `<text x="${(x + barW / 2).toFixed(1)}" y="${Math.max(11, totalY - 8).toFixed(1)}" text-anchor="middle" class="chart-data-label">${formatPlainNumber(cumulative)}</text>`;
-  });
-
-  const xLabels = data.map((d, i) => {
-    const x = padL + i * slot + slot / 2;
-    return `<text x="${x.toFixed(1)}" y="${(padT + plotH + 18).toFixed(1)}" class="chart-axis-label" text-anchor="middle">${Fmt.mes(d.mes)}</text>`;
-  }).join('');
-
-  const legendSvg = series.map((ser, i) => {
-    const lx = padL + i * 170;
-    const ly = H - 14;
-    return `<rect x="${lx}" y="${ly}" width="10" height="10" rx="2" fill="${ser.color}"></rect><text x="${(lx + 16).toFixed(1)}" y="${(ly + 9).toFixed(1)}" class="chart-axis-label">${escapeHtml(ser.label)}</text>`;
-  }).join('');
-
-  container.innerHTML = `
-    <div class="chart-title">${escapeHtml(title)}</div>
-    <div class="chart-wrap">
-      <svg viewBox="0 0 ${W} ${H}" class="chart-svg" preserveAspectRatio="xMidYMid meet">
-        ${gridlines}
-        <line x1="${padL}" y1="${(padT + plotH).toFixed(1)}" x2="${W - padR}" y2="${(padT + plotH).toFixed(1)}" class="chart-baseline" />
-        ${yLabels}
-        ${barsSvg}
-        ${segLabelsSvg}
-        ${totalLabelsSvg}
-        ${xLabels}
-        ${legendSvg}
-      </svg>
-      <div class="chart-tooltip" style="display:none"></div>
-    </div>
-  `;
-
-  const tooltip = container.querySelector('.chart-tooltip');
-  const wrap = container.querySelector('.chart-wrap');
-  container.querySelectorAll('.chart-stack-seg').forEach(el => {
-    el.addEventListener('mouseenter', () => { tooltip.style.display = 'block'; });
-    el.addEventListener('mousemove', (e) => {
-      const rect = wrap.getBoundingClientRect();
-      tooltip.textContent = `${Fmt.mes(el.dataset.mes)} · ${el.dataset.label}: ${valueLabel(Number(el.dataset.valor))}`;
-      tooltip.style.left = (e.clientX - rect.left + 12) + 'px';
-      tooltip.style.top = (e.clientY - rect.top - 28) + 'px';
-    });
-    el.addEventListener('mouseleave', () => { tooltip.style.display = 'none'; });
-  });
+// Minigráfico de tendência dos cards de KPI (SVG simples; a cor vem de --kc).
+// Meses projetados ficam tracejados, como nos gráficos maiores.
+function kpiSparkline(vals, porMes) {
+  if (vals.length < 2) return '<div class="kpi2-spark kpi2-spark-vazio"></div>';
+  const W = 240, H = 40, pad = 3;
+  const max = Math.max(...vals), min = Math.min(...vals);
+  const amp = max - min;
+  // Série constante: linha no meio, em vez de colada no fundo.
+  const yDe = v => amp ? pad + (H - 2 * pad) * (1 - (v - min) / amp) : H / 2;
+  const pts = vals.map((v, i) => [pad + i * (W - 2 * pad) / (vals.length - 1), yDe(v)]);
+  const caminho = (lista) => lista.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+  const iProj = porMes.findIndex(m => !m.real);
+  const reais = iProj === -1 ? pts : pts.slice(0, Math.max(iProj, 1));
+  const proj = iProj === -1 ? [] : pts.slice(Math.max(iProj - 1, 0));
+  const area = `${caminho(pts)} L${pts[pts.length - 1][0].toFixed(1)},${H} L${pts[0][0].toFixed(1)},${H} Z`;
+  const ult = pts[pts.length - 1];
+  return `<svg class="kpi2-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
+    <path d="${area}" class="kpi2-spark-area"></path>
+    ${reais.length > 1 ? `<path d="${caminho(reais)}" class="kpi2-spark-linha"></path>` : ''}
+    ${proj.length > 1 ? `<path d="${caminho(proj)}" class="kpi2-spark-linha kpi2-spark-proj"></path>` : ''}
+    <circle cx="${ult[0].toFixed(1)}" cy="${ult[1].toFixed(1)}" r="2.6" class="kpi2-spark-ponto"></circle>
+  </svg>`;
 }
 
 // Últimos filtros aplicados no Painel Gerencial — em memória, no nível do
@@ -311,6 +134,14 @@ async function renderDashboardPage(container, meta) {
   const fs = dashboardFilterState;
 
   container.innerHTML = `
+    <section class="filtros-sec" id="d-filtros">
+      <button type="button" class="filtros-cab" id="d-filtros-btn" aria-expanded="false" aria-controls="d-filtros-corpo">
+        <span class="filtros-tit">${Icon('sliders-horizontal', { size: 16 })} Filtros</span>
+        <span class="filtros-qtd" id="d-filtros-qtd"></span>
+        <span class="filtros-resumo" id="d-filtros-resumo"></span>
+        <span class="filtros-seta">${Icon('chevron-down', { size: 16 })}</span>
+      </button>
+      <div class="filtros-corpo" id="d-filtros-corpo" hidden>
     <div class="filter-grid">
       <label>Agrupar por <select id="d-group">${GROUP_OPTIONS_HTML}</select></label>
       <label>Drill <select id="d-drill">${DRILL_OPTIONS_HTML}</select></label>
@@ -323,27 +154,17 @@ async function renderDashboardPage(container, meta) {
       <label>Operação <span id="d-operacao-slot"></span></label>
       <label>Descrição Centro de Custo <span id="d-cc-slot"></span></label>
     </div>
-    <div id="kpis" class="kpi-row"></div>
-    <div id="kpis2" class="kpi-row"></div>
+        <div class="filtros-acoes"><button type="button" id="d-limpar">${Icon('x', { size: 14 })} Limpar filtros</button></div>
+      </div>
+    </section>
+    <div id="kpis" class="kpi2-grid"></div>
+    <div id="kpis2" class="kpi2-grid kpi2-grid-pct"></div>
 
     <div class="section-title">Resumo por <span id="group-label"></span> <span class="small" id="drill-hint"></span></div>
     <div class="panel"><table class="grid" id="tbl-dash"></table></div>
 
-    <div class="section-title">Headcount, Volume, TMA e Receita Bruta por mês</div>
-    <div class="chart-grid">
-      <div class="panel chart-card" id="chart-hc"></div>
-      <div class="panel chart-card" id="chart-volume"></div>
-      <div class="panel chart-card" id="chart-tma"></div>
-      <div class="panel chart-card" id="chart-receita"></div>
-    </div>
-
-    <div class="section-title">Absenteísmo, Turnover, Férias e Folga por mês</div>
-    <div class="chart-grid">
-      <div class="panel chart-card" id="chart-absenteismo"></div>
-      <div class="panel chart-card" id="chart-turnover"></div>
-      <div class="panel chart-card" id="chart-ferias"></div>
-      <div class="panel chart-card" id="chart-folga"></div>
-    </div>
+    <div class="section-title">Indicadores por mês <span class="small">(meses projetados em tom mais claro; passe o mouse para ver detalhes)</span></div>
+    <div id="painel-graficos"></div>
 
     <button class="primary" id="btn-export-analitico">${Icon('table')} Export</button>
   `;
@@ -412,6 +233,7 @@ async function renderDashboardPage(container, meta) {
     drawKpis();
     drawGroupTable();
     drawCharts();
+    resumoFiltros();
 
     // Filtros relativos: Responsável/Gerente/Operação/Centro de Custo só
     // oferecem valores compatíveis com o que já está selecionado nos outros
@@ -430,79 +252,66 @@ async function renderDashboardPage(container, meta) {
 
   function drawKpis() {
     const t = data.totals;
+    const porMes = data.porMes || [];
     // Com Ano opcional/seleção múltipla, `porMes` pode ter meses de vários
     // anos (ou de todos os anos, sem filtro) — os pesos usam os anos que
     // realmente aparecem no resultado, não um "Ano" único de um <select>.
-    const anosPresentes = [...new Set((data.porMes || []).map(m => Number((m.mes || '').slice(0, 4))))].filter(Boolean);
+    const anosPresentes = [...new Set(porMes.map(m => Number((m.mes || '').slice(0, 4))))].filter(Boolean);
     const pesos = pesosDiasFaturamentoPorMes(anosPresentes.length ? anosPresentes : [new Date().getFullYear()]);
-    const receitaStats = monthlyStats(data.porMes, 'receita', pesos);
-    const hcStats = monthlyStats(data.porMes, 'hc', pesos);
-    const fteStats = monthlyStats(data.porMes, 'fte', pesos);
-    const robStats = monthlyStats(data.porMes, 'rob', pesos);
-    document.getElementById('kpis').innerHTML = `
-      <div class="kpi-card"><div class="kpi-label">Receita Bruta (total)</div><div class="kpi-value">${Fmt.display(t.receita_bruta,'currency')}</div>${kpiSubStats(receitaStats,'currency')}</div>
-      <div class="kpi-card"><div class="kpi-label">HC Dimensionado (total)</div><div class="kpi-value">${Fmt.display(t.hc_dim,'integer')}</div>${kpiSubStats(hcStats,'integer')}</div>
-      <div class="kpi-card"><div class="kpi-label">FTE Financeiro (total)</div><div class="kpi-value">${Fmt.display(t.fte_financeiro,'integer')}</div>${kpiSubStats(fteStats,'integer')}</div>
-      <div class="kpi-card"><div class="kpi-label">ROB/Financeiro</div><div class="kpi-value">${Fmt.display(t.rob_financeiro,'currency')}</div>${kpiSubStats(robStats,'currency')}</div>
-    `;
-    document.getElementById('kpis2').innerHTML = `
-      <div class="kpi-card"><div class="kpi-label">Absenteísmo (méd. pond. HC)</div><div class="kpi-value">${Fmt.display(t.absenteismo,'percent')}</div></div>
-      <div class="kpi-card"><div class="kpi-label">Turnover (méd. pond. HC)</div><div class="kpi-value">${Fmt.display(t.turnover,'percent')}</div></div>
-      <div class="kpi-card"><div class="kpi-label">Férias (méd. pond. HC)</div><div class="kpi-value">${Fmt.display(t.ferias,'percent')}</div></div>
-      <div class="kpi-card"><div class="kpi-label">Folga Adicional (méd. pond. HC)</div><div class="kpi-value">${Fmt.display(t.folga_extra,'percent')}</div></div>
-    `;
+    const periodo = porMes.length
+      ? `${Fmt.mes(porMes[0].mes)} a ${Fmt.mes(porMes[porMes.length - 1].mes)}`
+      : 'sem meses no filtro';
+    // Estatísticas do rodapé em formato compacto (R$ 9,4 mi); valor cheio no title.
+    const compacto = (v, f) => `<dd title="${Fmt.display(v, f)}">${f === 'currency' && Math.abs(v) >= 1e5 ? formatAxisValue(v, f) : Fmt.display(v, f)}</dd>`;
+    const cards = [
+      { label: 'Receita Bruta', icon: 'wallet', cor: 4, valor: t.receita_bruta, campo: 'receita', format: 'currency' },
+      { label: 'HC Dimensionado', icon: 'users', cor: 1, valor: t.hc_dim, campo: 'hc', format: 'integer' },
+      { label: 'FTE Financeiro', icon: 'user-plus', cor: 3, valor: t.fte_financeiro, campo: 'fte', format: 'integer' },
+      { label: 'ROB/Financeiro', icon: 'trending-up', cor: 5, valor: t.rob_financeiro, campo: 'rob', format: 'currency', nota: 'receita por FTE' },
+    ];
+    document.getElementById('kpis').innerHTML = cards.map(c => {
+      const st = monthlyStats(porMes, c.campo, pesos);
+      const vals = porMes.map(m => m[c.campo] || 0);
+      const iMax = vals.indexOf(Math.max(...vals)), iMin = vals.indexOf(Math.min(...vals));
+      return `
+      <article class="kpi2" style="--kc: var(--chart-${c.cor})">
+        <header class="kpi2-cab">
+          <span class="kpi2-ico">${Icon(c.icon, { size: 18 })}</span>
+          <div><h3 class="kpi2-label">${c.label}</h3><p class="kpi2-periodo">${c.nota || 'total'} · ${periodo}</p></div>
+        </header>
+        <div class="kpi2-valor">${Fmt.display(c.valor, c.format)}</div>
+        ${kpiSparkline(vals, porMes)}
+        <dl class="kpi2-stats">
+          <div><dt>Média/mês</dt>${compacto(st.media, c.format)}</div>
+          <div><dt>Máximo</dt>${compacto(st.max, c.format)}${iMax >= 0 && porMes[iMax] ? `<small>${Fmt.mes(porMes[iMax].mes)}</small>` : ''}</div>
+          <div><dt>Mínimo</dt>${compacto(st.min, c.format)}${iMin >= 0 && porMes[iMin] ? `<small>${Fmt.mes(porMes[iMin].mes)}</small>` : ''}</div>
+        </dl>
+      </article>`;
+    }).join('');
+    const pct = [
+      { label: 'Absenteísmo', campo: 'absenteismo', cor: 5 },
+      { label: 'Turnover', campo: 'turnover', cor: 6 },
+      { label: 'Férias', campo: 'ferias', cor: 7 },
+      { label: 'Folga Adicional', campo: 'folga_extra', cor: 8 },
+    ];
+    document.getElementById('kpis2').innerHTML = pct.map(c => {
+      const vals = porMes.map(m => m[c.campo] || 0);
+      const max = vals.length ? Math.max(...vals) : 0, min = vals.length ? Math.min(...vals) : 0;
+      return `
+      <article class="kpi2 kpi2-pct" style="--kc: var(--chart-${c.cor})">
+        <div class="kpi2-pct-txt">
+          <h3 class="kpi2-label"><i class="kpi2-dot"></i>${c.label}</h3>
+          <div class="kpi2-valor">${Fmt.display(t[c.campo], 'percent')}</div>
+          <p class="kpi2-periodo">média ponderada por HC</p>
+          <p class="kpi2-periodo">mín ${Fmt.display(min, 'percent')} · máx ${Fmt.display(max, 'percent')}</p>
+        </div>
+        ${kpiSparkline(vals, porMes)}
+      </article>`;
+    }).join('');
   }
 
   function drawCharts() {
-    const porMes = data.porMes || [];
-    // Colunas empilhadas: 1º nível = Headcount (HC necessário pra produção,
-    // já considerando ABS/TO/Férias/Folga embutidos no cálculo de HC
-    // Dimensionado); 2º nível = FTE Financeiro − Headcount (a parte extra de
-    // Contratações/Treinamento) — a coluna inteira soma o FTE Financeiro.
-    renderStackedBarChart(document.getElementById('chart-hc'), {
-      title: 'Headcount x FTE Financeiro x Mês', format: 'number',
-      valueLabel: v => Fmt.display(v, 'number'),
-      data: porMes.map(m => ({ mes: m.mes, hc: m.hc || 0, fteExtra: Math.max(0, (m.fte || 0) - (m.hc || 0)) })),
-      series: [
-        { key: 'hc', color: 'var(--chart-1)', label: 'Headcount' },
-        { key: 'fteExtra', color: 'var(--chart-4)', label: 'FTE Financeiro − Headcount' },
-      ],
-    });
-    renderLineChart(document.getElementById('chart-volume'), {
-      title: 'Volume (Chamadas) x Mês', color: 'var(--chart-2)', format: 'number',
-      data: porMes.map(m => ({ mes: m.mes, valor: m.volume })),
-      valueLabel: v => Fmt.display(v, 'number'),
-    });
-    renderLineChart(document.getElementById('chart-tma'), {
-      title: 'TMA Médio (seg) x Mês', color: 'var(--chart-3)', format: 'decimal1',
-      data: porMes.map(m => ({ mes: m.mes, valor: m.tma })),
-      valueLabel: v => Fmt.display(v, 'decimal1'),
-    });
-    renderLineChart(document.getElementById('chart-receita'), {
-      title: 'Receita Bruta x Mês', color: 'var(--chart-4)', format: 'currency',
-      data: porMes.map(m => ({ mes: m.mes, valor: m.receita })),
-      valueLabel: v => Fmt.display(v, 'currency'),
-    });
-    renderLineChart(document.getElementById('chart-absenteismo'), {
-      title: 'Absenteísmo x Mês', color: 'var(--chart-5)', format: 'percent',
-      data: porMes.map(m => ({ mes: m.mes, valor: m.absenteismo })),
-      valueLabel: v => Fmt.display(v, 'percent'),
-    });
-    renderLineChart(document.getElementById('chart-turnover'), {
-      title: 'Turnover x Mês', color: 'var(--chart-6)', format: 'percent',
-      data: porMes.map(m => ({ mes: m.mes, valor: m.turnover })),
-      valueLabel: v => Fmt.display(v, 'percent'),
-    });
-    renderLineChart(document.getElementById('chart-ferias'), {
-      title: 'Férias x Mês', color: 'var(--chart-7)', format: 'percent',
-      data: porMes.map(m => ({ mes: m.mes, valor: m.ferias })),
-      valueLabel: v => Fmt.display(v, 'percent'),
-    });
-    renderLineChart(document.getElementById('chart-folga'), {
-      title: 'Folga Adicional x Mês', color: 'var(--chart-8)', format: 'percent',
-      data: porMes.map(m => ({ mes: m.mes, valor: m.folga_extra })),
-      valueLabel: v => Fmt.display(v, 'percent'),
-    });
+    renderPainelGraficos(document.getElementById('painel-graficos'), data);
   }
 
   function drawGroupTable() {
@@ -537,6 +346,46 @@ async function renderDashboardPage(container, meta) {
     }
     tbl.appendChild(tbody);
   }
+
+  // Seção de filtros recolhível: fechada mostra os filtros ativos em chips.
+  const filtrosBtn = document.getElementById('d-filtros-btn');
+  const filtrosCorpo = document.getElementById('d-filtros-corpo');
+  function abrirFiltros(aberto) {
+    filtrosCorpo.hidden = !aberto;
+    filtrosBtn.setAttribute('aria-expanded', String(aberto));
+    document.getElementById('d-filtros').classList.toggle('aberto', aberto);
+    try { localStorage.setItem('pcp.filtrosPainel', aberto ? '1' : '0'); } catch (e) { /* sem localStorage */ }
+  }
+  let filtrosAbertos = false;
+  try { filtrosAbertos = localStorage.getItem('pcp.filtrosPainel') === '1'; } catch (e) { /* sem localStorage */ }
+  abrirFiltros(filtrosAbertos);
+  filtrosBtn.onclick = () => abrirFiltros(filtrosCorpo.hidden);
+
+  function resumoFiltros() {
+    const ativos = [];
+    const lista = (rotulo, vals) => { if (vals.length) ativos.push(`${rotulo}: ${vals.length > 2 ? vals.length + ' selecionados' : vals.join(', ')}`); };
+    lista('Ano', fs.ano);
+    lista('Mês', fs.mes);
+    if (fs.responsavel) ativos.push(`Responsável: ${fs.responsavel}`);
+    if (fs.gerente) ativos.push(`Gerente: ${fs.gerente}`);
+    lista('Operação', fs.operacao);
+    lista('Centro de custo', fs.centroCusto);
+    const qtd = document.getElementById('d-filtros-qtd');
+    qtd.textContent = ativos.length ? `${ativos.length} ativo${ativos.length > 1 ? 's' : ''}` : 'nenhum ativo';
+    qtd.classList.toggle('tem', ativos.length > 0);
+    const agrup = `Agrupado por ${GROUP_LABELS[fs.groupBy] || fs.groupBy}${fs.drillBy !== 'none' ? ' › ' + (DRILL_LABELS[fs.drillBy] || fs.drillBy) : ''}`;
+    document.getElementById('d-filtros-resumo').innerHTML = [agrup, ...ativos]
+      .map((t, i) => `<span class="filtro-chip${i === 0 ? ' filtro-chip-agrup' : ''}">${escapeHtml(t)}</span>`).join('');
+    document.getElementById('d-limpar').disabled = ativos.length === 0;
+  }
+  document.getElementById('d-limpar').onclick = () => {
+    syncingFilters = true;
+    document.getElementById('d-resp').value = '';
+    document.getElementById('d-gerente').value = '';
+    anoMulti.setValues([]); mesMulti.setValues([]); opMulti.setValues([]); ccMulti.setValues([]);
+    syncingFilters = false;
+    load();
+  };
 
   document.getElementById('d-group').onchange = load;
   document.getElementById('d-drill').onchange = load;
@@ -861,6 +710,10 @@ function renderGlossarioPage(container) {
         preenchido em Cadastro Dimensionamento. Todo mês até o mês-base é tratado como <strong>REAL</strong>
         (dado histórico, não recalculado). Todo mês depois do mês-base é <strong>PROJETADO</strong>
         (calculado automaticamente pelo sistema).</p>
+        <p>Cada operação tem o <strong>seu</strong> mês-base: criar um mês real numa operação (ex.: nov/26)
+        faz só a projeção dela recomeçar no mês seguinte; as demais continuam projetando a partir do
+        próprio último mês real. Se a operação trocar o Tipo (TIPO_DIMENS) no mês-base, só o tipo do
+        mês-base é projetado — o tipo antigo fica apenas nos meses reais, para não contar HC em dobro.</p>
         <h3>Como o Volume é projetado</h3>
         <p>O sistema não simplesmente repete o volume do mês-base — ele ajusta pela quantidade de dias
         de faturamento de cada mês (ver seção 10), para que um mês com mais dias úteis (ou feriados,
@@ -921,8 +774,8 @@ function renderGlossarioPage(container) {
         <p><strong>Importante:</strong> essa inflação pelo TFL não se aplica a toda operação por igual — ver
         a diferença entre Tempo Logado e os demais tipos na seção 6.</p>
         <p>O Turnover também gera <strong>Reposições</strong> (quantas contratações são necessárias para
-        repor quem sai): <code>Reposições = arredondar para cima(HC Dimensionado × Turnover × %HC da
-        filial)</code>. Ver seção 7.</p>
+        repor quem sai): <code>Reposições = HC Dimensionado × Turnover × %HC da filial</code> (sem
+        arredondar — é a necessidade fracionária do mês). Ver seção 7.</p>
       </div>
 
       <div class="panel glossario-block" id="glo-faturamento">
@@ -956,6 +809,8 @@ function renderGlossarioPage(container) {
         Adicionais</strong> em Cadastro Premissas Adicionais — headcount extra que você já sabe que vai
         contratar, independente do turnover.</p>
         <p><code>Total de Contratações = arredondar para cima((Reposições + Contratações Adicionais) / (1 − Evasão))</code></p>
+        <p>O arredondamento para cima é aplicado <strong>uma única vez</strong>, sobre o resultado final
+        (ex.: HC 4 × TO 5% = 0,2 reposição; 0,2 ÷ (1 − 20%) = 0,25 → 1 contratação).</p>
         <p>A <strong>Evasão</strong> (cadastrada em Overstaff) representa a fração de quem entra em
         treinamento e não conclui/não fica — por isso o total de contratações precisa ser maior que a
         necessidade líquida, para compensar essa perda. Esse total vira o <strong>HC Treinamento</strong>

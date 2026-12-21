@@ -3,20 +3,15 @@ let META = null;
 const NAV = [
   { group: 'Dashboard', items: [
     { id: 'dashboard', label: 'Painel Gerencial', icon: 'layout-dashboard' },
-    { id: 'dashboard:analitico', label: 'Analítico', icon: 'table' },
+    { id: 'dashboard:analitico', label: 'Analítico', icon: 'sheet' },
   ]},
   { group: 'Versões', items: [
-    { id: 'versoes', label: 'Versões', icon: 'save' },
-    { id: 'comparativo', label: 'Comparativo', icon: 'table' },
-    { id: 'historico', label: 'Histórico de Alterações', icon: 'book-open' },
+    { id: 'versoes', label: 'Versões', icon: 'layers' },
+    { id: 'comparativo', label: 'Comparativo', icon: 'git-compare' },
+    { id: 'historico', label: 'Histórico de Alterações', icon: 'history' },
   ]},
   { group: 'Cadastro', items: [
-    { id: 'cadastro:dimensionamento', label: 'Cadastro Dimensionamento', icon: 'sliders-horizontal' },
-    { id: 'cadastro:overstaff', label: 'Cadastro Premissas Overstaff', icon: 'users' },
-    { id: 'cadastro:receita', label: 'Cadastro Premissas Receita', icon: 'wallet' },
-    { id: 'cadastro:adicionais', label: 'Cadastro Premissas Adicionais', icon: 'user-plus' },
-    { id: 'cadastro:distribuicao', label: 'Cadastro Distribuição (Volume & HC)', icon: 'pie-chart' },
-    { id: 'cadastro:ajustePremissas', label: 'Cadastro Ajuste Premissas', icon: 'trending-up' },
+    { id: 'cadastro', label: 'Cadastros (Premissas)', icon: 'clipboard-list' },
   ]},
   { group: 'Configuração', items: [
     { id: 'flat:d_filiais', label: 'Filiais / Unidades', icon: 'map-pin' },
@@ -29,11 +24,9 @@ const NAV = [
   ]},
 ];
 
-// Cadastros no modelo planilha por indicador (planilha.js): uma aba por
-// indicador, todas as operações na mesma grade, mês a mês.
-const CADASTRO_RENDERERS = Object.fromEntries(
-  Object.keys(PS_GUIAS).map(id => [id, (body, meta) => renderPlanilhaPage(body, meta, id)]),
-);
+// Cadastros: #cadastro abre os cards de operações (operacao.js) e, dentro de
+// cada operação, a configuração e os Indicadores. #cadastro:<grupo> abre a
+// planilha de todas as operações (planilha.js) já no grupo.
 
 // Trocar de tela com células alteradas e não salvas na planilha pergunta
 // antes — sem isso, um clique no menu jogaria fora a digitação.
@@ -60,15 +53,40 @@ function buildNav() {
   nav.innerHTML = NAV.map(g => `
     <div class="nav-group">
       <div class="nav-group-title">${g.group}</div>
-      ${g.items.map(it => `<a class="nav-item" data-route="${it.id}">${Icon(it.icon, { className: 'nav-icon' })}<span>${it.label}</span></a>`).join('')}
+      ${g.items.map(it => `<a class="nav-item" data-route="${it.id}" title="${it.label}">${Icon(it.icon, { className: 'nav-icon', size: 18 })}<span class="nav-label">${it.label}</span></a>`).join('')}
     </div>
   `).join('');
   nav.querySelectorAll('.nav-item').forEach(a => {
     a.addEventListener('click', () => { location.hash = a.dataset.route; document.body.classList.remove('nav-open'); });
   });
+  configurarSidebarRecolhivel();
+}
+
+// Sidebar recolhível: recolhida mostra só os ícones (o nome aparece ao passar
+// o mouse). A escolha fica salva neste navegador.
+function configurarSidebarRecolhivel() {
+  const btn = document.getElementById('btn-sidebar');
+  if (!btn || btn.dataset.ok) return;
+  btn.dataset.ok = '1';
+  const aplicar = (mini) => {
+    document.body.classList.toggle('sidebar-mini', mini);
+    btn.innerHTML = Icon(mini ? 'panel-left-open' : 'panel-left-close', { size: 18 });
+    btn.title = mini ? 'Expandir menu' : 'Recolher menu';
+    btn.setAttribute('aria-label', btn.title);
+    btn.setAttribute('aria-expanded', String(!mini));
+  };
+  let mini = false;
+  try { mini = localStorage.getItem('pcp.sidebarMini') === '1'; } catch (e) { /* sem localStorage */ }
+  aplicar(mini);
+  btn.onclick = () => {
+    mini = !document.body.classList.contains('sidebar-mini');
+    aplicar(mini);
+    try { localStorage.setItem('pcp.sidebarMini', mini ? '1' : '0'); } catch (e) { /* sem localStorage */ }
+  };
 }
 
 function labelForRoute(route) {
+  if (route.startsWith('cadastro:')) route = 'cadastro';
   for (const g of NAV) for (const it of g.items) if (it.id === route) return it.label;
   return route;
 }
@@ -78,7 +96,8 @@ async function router() {
   // usados pelo atalho "comparar" da tela de Versoes - a rota em si e so a
   // parte antes do "?".
   const route = (location.hash || '#dashboard').slice(1).split('?')[0];
-  document.querySelectorAll('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.route === route));
+  const rotaMenu = route.startsWith('cadastro:') ? 'cadastro' : route;
+  document.querySelectorAll('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.route === rotaMenu));
   document.getElementById('page-title').textContent = labelForRoute(route);
   const body = document.getElementById('page-body');
   body.innerHTML = '<div class="empty-state">Carregando…</div>';
@@ -98,10 +117,8 @@ async function router() {
     if (route.startsWith('wide:')) return renderWideGrid(body, route.slice(5), META);
     if (route === 'flat:d_centro_custo') return renderCentroCustoPage(body, META);
     if (route.startsWith('flat:')) return renderFlatGrid(body, route.slice(5), META);
-    if (route.startsWith('cadastro:')) {
-      const fn = CADASTRO_RENDERERS[route.slice(9)];
-      if (fn) return fn(body, META);
-    }
+    if (route === 'cadastro') return renderCadastroPremissas(body, META);
+    if (route.startsWith('cadastro:')) return renderPlanilhaPage(body, META, route.split(':')[1]);
     body.innerHTML = '<div class="empty-state">Página não encontrada.</div>';
   } catch (e) {
     console.error(e);
@@ -115,6 +132,7 @@ async function startApp() {
   buildNav();
   META = await Api.get('/api/meta');
   await garantirVersaoInicial();
+  await limparForaDoCadastro();
   const brandFileEl = document.getElementById('brand-file');
   const brandFileText = FileStore.currentFilePath() || FileStore.currentFileName() || '(salvo neste navegador)';
   brandFileEl.textContent = brandFileText;
@@ -148,6 +166,18 @@ async function startApp() {
 // "Estado inicial" com o corte no início do log (que ainda está vazio), para
 // que exista uma base de comparação desde o primeiro dia. Idempotente — só
 // roda quando não há nenhuma versão.
+// Premissas gravadas numa operação x filial que não está no Cadastro
+// Operações são excluídas ao abrir o arquivo (depois da versão inicial, para
+// que a exclusão fique no histórico e possa ser desfeita por Versões).
+async function limparForaDoCadastro() {
+  try {
+    const { total } = await Api.post('/api/limpar-fora-cadastro', {});
+    if (total) toast(`${total} registro(s) de premissa fora do Cadastro Operações foram excluídos (ver Histórico de Alterações).`);
+  } catch (e) {
+    console.error('Não foi possível limpar registros fora do Cadastro Operações:', e);
+  }
+}
+
 async function garantirVersaoInicial() {
   try {
     const { versoes } = await Api.get('/api/versoes');
