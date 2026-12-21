@@ -29,14 +29,31 @@ const NAV = [
   ]},
 ];
 
-const CADASTRO_RENDERERS = {
-  dimensionamento: renderCadastroDimensionamento,
-  overstaff: renderCadastroOverstaff,
-  receita: renderCadastroReceita,
-  adicionais: renderCadastroAdicionais,
-  distribuicao: renderCadastroDistribuicao,
-  ajustePremissas: renderCadastroAjustePremissas,
-};
+// Cadastros no modelo planilha por indicador (planilha.js): uma aba por
+// indicador, todas as operações na mesma grade, mês a mês.
+const CADASTRO_RENDERERS = Object.fromEntries(
+  Object.keys(PS_GUIAS).map(id => [id, (body, meta) => renderPlanilhaPage(body, meta, id)]),
+);
+
+// Trocar de tela com células alteradas e não salvas na planilha pergunta
+// antes — sem isso, um clique no menu jogaria fora a digitação.
+let ultimoHash = location.hash;
+let ignorarProximoHash = false;
+function onHashChange() {
+  if (ignorarProximoHash) { ignorarProximoHash = false; return; }
+  if (window.planilhaPendente && window.planilhaPendente()
+      && !confirm('Há alterações não salvas na planilha. Sair desta tela e descartá-las?')) {
+    ignorarProximoHash = true;
+    location.hash = ultimoHash;
+    return;
+  }
+  ultimoHash = location.hash;
+  window.planilhaPendente = null;
+  router();
+}
+window.addEventListener('beforeunload', (e) => {
+  if (window.planilhaPendente && window.planilhaPendente()) { e.preventDefault(); e.returnValue = ''; }
+});
 
 function buildNav() {
   const nav = document.getElementById('nav');
@@ -104,7 +121,7 @@ async function startApp() {
   brandFileEl.title = FileStore.currentFilePath()
     ? brandFileText + ' (caminho relativo à pasta selecionada — o navegador não permite mostrar o caminho completo do Windows)'
     : brandFileText;
-  window.addEventListener('hashchange', router);
+  window.addEventListener('hashchange', onHashChange);
   router();
 
   document.getElementById('btn-download-backup').onclick = () => FileStore.downloadBackup('dimensionamento.sqlite');

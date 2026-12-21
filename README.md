@@ -81,17 +81,59 @@ arquivo (mesmo comportamento que você já tem hoje).
     pediu e por quê. Tudo exportável em CSV.
   - **Histórico de Alterações** — o log completo, filtrável por versão,
     operação, solicitante e busca livre.
-- **Guias de Cadastro** (lista vertical de operações → clique abre uma
-  janela grande com o detalhe daquela operação)
+- **Guias de Cadastro** — cada guia é uma **planilha por indicador**
+  (`public/js/planilha.js`): uma **aba por indicador**, uma **linha por
+  operação** (numa filial, ou num tipo de dimensionamento) e uma **coluna por
+  mês** do horizonte do orçamento. Todas as operações ficam na mesma tela,
+  como no Excel, sem abrir janela por operação.
+  - **Editar**: digite direto na célula. A célula alterada fica amarela até
+    **Salvar alterações (n)**; **Descartar** desfaz tudo o que não foi salvo.
+    Texto que não é número não é gravado: a tela lista as células com
+    problema. Trocar de aba ou de tela com alterações pendentes pede
+    confirmação.
+  - **Colar do Excel**: copie um bloco de células no Excel e cole em
+    qualquer célula. A grade é preenchida a partir dela; células bloqueadas
+    são puladas.
+  - **Replicar →**: copia o valor da célula selecionada para os meses
+    seguintes da mesma linha.
+  - **Filtros**: busca por operação, Filial e Ano. O ícone de download
+    exporta a aba (com os filtros aplicados) para CSV.
+  - Linhas: as filiais de cada operação vêm do **Cadastro Operações**.
+    Valores gravados numa filial que não está no Cadastro Operações também
+    aparecem, marcados **fora do cadastro**, porque o motor de cálculo usa
+    esses valores.
+  - Quando o mesmo mês de uma operação está gravado sob dois TIPO_DIMENS
+    (acontece em bancos antigos), a planilha mostra e grava a linha que o
+    motor de cálculo usa (a última gravada).
+  - Toda gravação passa pelo mesmo caminho de sempre, então o **Histórico de
+    Alterações** registra cada célula.
 
-  Todas as guias de premissas seguem o mesmo padrão: um **combo de
-  indicadores** no topo da janela e, abaixo, a grade **mês × filial** só do
-  indicador escolhido — em vez de todos os indicadores lado a lado numa
-  tabela larguíssima. As colunas de filial trazem **apenas as filiais em que
-  a operação está cadastrada** em Cadastro Operações (o aviso ao lado do
-  combo mostra, por exemplo, "2 de 4 filiais"). Se a operação não tiver
-  nenhuma filial cadastrada, a grade volta a mostrar todas — sinal de que
-  falta completar o Cadastro Operações.
+  As guias e suas abas:
+  - **Cadastro Dimensionamento** — Volume, TMA, Pausa, Ocupação, HC
+    Dimensionado, HC Contratado e Ocupação Garantia, uma linha por operação
+    e tipo. Só os **meses reais** (até o mês-base) são editáveis. Os meses
+    seguintes mostram, em azul e **bloqueados**, os valores **projetados pelo
+    motor de cálculo**; para mexer neles use o Cadastro Ajuste Premissas.
+    Ocupação Garantia só é editável onde há HC Contratado. O botão **Novo
+    registro** cria o registro de um mês real para uma operação, copiando o
+    último registro dela. Atenção: o mês-base é único para todas as
+    operações, e a projeção recomeça depois dele.
+  - **Cadastro Premissas Overstaff** — Absenteísmo, Turnover, Férias, Folga
+    Extra, Evasão Treinamento e Feriado Local (este último só informativo).
+  - **Cadastro Premissas Receita** — Unitário de Faturamento (colunas
+    Unitário G3, Abandono, Shortcalls e Tipo de Faturamento; fixo por filial,
+    sem mês), CPRB, Reajuste e Receita Bodyshop.
+  - **Cadastro Premissas Adicionais** — Contratações Adicionais, Spam
+    Supervisão e Jovem Aprendiz.
+  - **Cadastro Distribuição (Volume & HC)** — cada operação tem uma linha
+    **Total** por mês, verde quando fecha 100% e vermelha quando não fecha.
+  - **Cadastro Ajuste Premissas** — Ajuste de Volume, TMA e Pausa por
+    operação. Só os meses projetados são editáveis: no mês real o ajuste não
+    tem efeito.
+
+  Os percentuais são digitados e mostrados em pontos percentuais (8,5 =
+  8,5%). Aceita vírgula ou ponto decimal e separador de milhar ("27.459").
+- **Guia Configuração**
   - **Cadastro Centro de Custo** — a dimensão de centro de custo: Código
     Empresa, Código Filial, Código Centro de Custo, Descrição, Cliente,
     UN DRE, Diretoria, Gerente, Responsável PCP e Responsável FP&A.
@@ -103,48 +145,8 @@ arquivo (mesmo comportamento que você já tem hoje).
     e **bloqueados** — eles pertencem ao centro de custo, não à operação.
     O motor de cálculo busca esses dados pelo relacionamento, e o Analítico
     continua trazendo cliente, UN DRE, diretoria, gerente e responsáveis
-    exatamente como antes.
-  - **Cadastro Dimensionamento** — Volume, TMA, Pausa e Ocupação (formato
-    decimal `#.#`, sem casas de percentual — replica o formato original da
-    planilha), HC Dimensionado, HC Contratado. Ao adicionar um mês, o
-    TIPO_DIMENS é herdado automaticamente do último mês cadastrado.
-  - **Cadastro Premissas Overstaff** — combo com Absenteísmo, Turnover,
-    Férias, Folga Extra, Evasão Treinamento e Feriado Local (formato
-    `##.#`), um indicador por vez.
-  - **Cadastro Premissas Receita** — combo com Unitário de Faturamento
-    (Unitário/Abandono/Shortcalls/Tipo de Faturamento, fixo por filial, sem
-    mês) + CPRB, Reajuste e Receita Bodyshop (mensais).
-  - **Cadastro Premissas Adicionais** — combo com Contratações Adicionais,
-    Spam Supervisão e Jovem Aprendiz.
-  - **Cadastro Distribuição (Volume & HC)** — combo com Distribuição de
-    Volume e Distribuição de HC, cada uma com coluna de Total (verde se soma
-    ≈100%, vermelho caso contrário). Como as colunas agora são só as filiais
-    da operação, o Total passa a fechar 100% sem contar filiais que não
-    participam.
-  - **Cadastro Ajuste Premissas** — combo com Ajuste de Volume, TMA e Pausa.
-    É o único cadastro sem dimensão de filial (a grade é mês × valor); os
-    três ajustes de um mesmo mês moram na mesma linha do banco, então editar
-    um preserva os outros dois.
-  - Todo cadastro mensal tem um botão **"→"** por linha que abre um popup
-    perguntando **até qual mês replicar** — os valores daquele mês são
-    copiados para todos os meses até o escolhido (inclusive), sobrescrevendo
-    os que já existirem. Há também um **"✕"** para excluir um mês que foi
-    gerado por engano.
-  - Nos formulários mês a mês, um campo **deixado em branco apaga o valor**
-    (vira nulo no banco), e não mais mantém o valor anterior.
-  - Os botões de **modelo de planilha** trabalham sobre o **indicador
-    selecionado no combo**: o arquivo sai com as colunas só daquele
-    indicador (mês × filiais da operação), e o nome do arquivo o identifica.
-    A coluna de meses vem preenchida **do primeiro ao último mês já
-    cadastrado naquele cadastro, sem buracos** — inclusive os meses que hoje
-    só existem em outro indicador, senão não haveria onde preenchê-los.
-    Quando o cadastro inteiro ainda está vazio (comum em CPRB, Reajuste e
-    Bodyshop), a faixa vem do horizonte que a operação tem nos demais
-    cadastros, para o modelo não sair só com o cabeçalho.
-    Na importação, **linhas inteiramente em branco são ignoradas** (o modelo
-    já traz a faixa toda) e um campo apagado numa linha preenchida limpa
-    aquele valor. No Ajuste de Premissas, onde os três ajustes dividem a mesma
-    linha do banco, importar um deles **preserva os outros dois**.
+    exatamente como antes. É daqui que as planilhas de cadastro tiram as
+    filiais de cada operação.
 - **Outros** — Filiais/Unidades.
 
 ### Exportar e importar (Filiais, Centro de Custo, Operações)

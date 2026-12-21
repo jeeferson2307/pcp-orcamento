@@ -164,6 +164,23 @@ const Store = {
     return { ok: true };
   },
 
+  // Planilhas de cadastro (planilha.js): linhas cruas, na MESMA ordem em que o
+  // motor de cálculo as lê (calc.js faz SELECT * sem ORDER BY = ordem de
+  // rowid). Importa porque há meses com a mesma operação+filial gravada sob
+  // dois TIPO_DIMENS diferentes; o motor ignora o tipo e fica com a última
+  // linha lida, e a planilha precisa mostrar (e gravar) exatamente essa.
+  getRaw(table) {
+    const permitidas = new Set([...Object.keys(WIDE_TABLES), 'tb_premissas_dimens', 'tb_ajuste_premissas', 'tb_unitarios']);
+    if (!permitidas.has(table)) throw new Error('tabela desconhecida: ' + table);
+    return DB.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all();
+  },
+
+  // Meses projetados pelo motor (Volume, TMA, Pausa, HC...) — mostrados como
+  // somente leitura na planilha de Dimensionamento. `ano` = até onde projetar.
+  getProjecao(ano) {
+    return buildForecast(Number(ano)).filter(r => r.tipo_linha === 'PROJETADO');
+  },
+
   getFlat(table) {
     if (!FLAT_TABLES[table]) throw new Error('tabela desconhecida: ' + table);
     // A tela de Operações mostra os dados do centro de custo junto, mesmo eles

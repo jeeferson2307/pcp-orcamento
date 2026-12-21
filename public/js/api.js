@@ -18,6 +18,10 @@ const Api = {
       } else if ((m = path.match(/^\/api\/wide\/([^/]+)$/))) {
         if (method === 'GET') result = Store.getWide(m[1]);
         else if (method === 'PUT') result = Store.putWideCells(m[1], body.cells);
+      } else if ((m = path.match(/^\/api\/raw\/([^/]+)$/))) {
+        result = Store.getRaw(m[1]);
+      } else if (path === '/api/projecao') {
+        result = Store.getProjecao(q.ano);
       } else if ((m = path.match(/^\/api\/flat\/([^/]+)$/))) {
         if (method === 'GET') result = Store.getFlat(m[1]);
         else if (method === 'POST') result = Store.postFlat(m[1], body);
