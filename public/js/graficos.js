@@ -147,7 +147,7 @@ function pgDefinicoes(data) {
     };
   }
 
-  function linha({ titulo, descricao, campo, cor, format, media, rotuloMedia }) {
+  function linha({ titulo, descricao, campo, cor, format, media, rotuloMedia, zero }) {
     const valores = porMes.map(m => m[campo] || 0);
     const datasets = [{
       label: titulo, data: valores,
@@ -170,7 +170,8 @@ function pgDefinicoes(data) {
       rotuloMedia,
       resumo: pgResumo(porMes, valores, { aditivo: false, format, media }),
       data: { labels, datasets },
-      options: pgOpcoesBase({ format, porMes, principal: valores, beginAtZero: false }),
+      // zero: eixo começa em 0 (escala real, sem ampliar pequenas oscilações).
+      options: pgOpcoesBase({ format, porMes, principal: valores, beginAtZero: !!zero }),
     };
   }
 
@@ -290,12 +291,12 @@ function pgDefinicoes(data) {
     graficoHc,
     barras({ titulo: 'Volume (chamadas)', descricao: 'Volume revisado do mês (já com ajustes e distribuição por filial).', campo: 'volume', cor: pgCor(2), format: 'integer' }),
     linha({ titulo: 'TMA médio (seg)', descricao: 'Tempo médio de atendimento, ponderado pelo volume de cada operação.', campo: 'tma', cor: pgCor(3), format: 'decimal1',
-      media: vol > 0 ? volXTma / vol : null, rotuloMedia: 'Média ponderada pelo volume' }),
+      media: vol > 0 ? volXTma / vol : null, rotuloMedia: 'Média ponderada pelo volume', zero: true }),
     barras({ titulo: 'Receita Bruta', descricao: 'Receita bruta faturada no mês.', campo: 'receita', cor: pgCor(4), format: 'currency' }),
     ...(filiais.length ? [graficoFilial] : []),
-    linha({ titulo: 'Absenteísmo', descricao: 'Média ponderada pelo HC Dimensionado.', campo: 'absenteismo', cor: pgCor(5), format: 'percent', media: t.absenteismo, rotuloMedia: 'Média ponderada do período' }),
-    linha({ titulo: 'Turnover', descricao: 'Média ponderada pelo HC Dimensionado.', campo: 'turnover', cor: pgCor(6), format: 'percent', media: t.turnover, rotuloMedia: 'Média ponderada do período' }),
-    linha({ titulo: 'Férias', descricao: 'Média ponderada pelo HC Dimensionado.', campo: 'ferias', cor: pgCor(7), format: 'percent', media: t.ferias, rotuloMedia: 'Média ponderada do período' }),
+    linha({ titulo: 'Absenteísmo', descricao: 'Média ponderada pelo HC Dimensionado.', campo: 'absenteismo', cor: pgCor(5), format: 'percent', media: t.absenteismo, rotuloMedia: 'Média ponderada do período', zero: true }),
+    linha({ titulo: 'Turnover', descricao: 'Média ponderada pelo HC Dimensionado.', campo: 'turnover', cor: pgCor(6), format: 'percent', media: t.turnover, rotuloMedia: 'Média ponderada do período', zero: true }),
+    linha({ titulo: 'Férias', descricao: 'Média ponderada pelo HC Dimensionado.', campo: 'ferias', cor: pgCor(7), format: 'percent', media: t.ferias, rotuloMedia: 'Média ponderada do período', zero: true }),
     linha({ titulo: 'Folga Adicional', descricao: 'Média ponderada pelo HC Dimensionado.', campo: 'folga_extra', cor: pgCor(8), format: 'percent', media: t.folga_extra, rotuloMedia: 'Média ponderada do período' }),
   ];
 }
