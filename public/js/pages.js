@@ -838,8 +838,8 @@ function renderGlossarioPage(container) {
           necessárias: <code>HC Revisado ÷ Ocupação</code> para Tempo Logado/Posição, ou
           <code>(HC Revisado ÷ Ocupação) × 1.06</code> para Minutagem/Evento (os 6% a mais cobrem um buffer
           de infraestrutura que esses tipos de operação costumam precisar).</li>
-          <li><strong>Taxa Ocupação PA Infra</strong> = HC Revisado ÷ PA HC Infra — o quão ocupada está essa
-          infraestrutura estimada.</li>
+          <li><strong>Taxa Ocupação PA Infra</strong> = HC Revisado ÷ (HC Revisado ÷ Ocupação), ou seja, a própria
+          Ocupação — sem o buffer de 6% de Minutagem/Evento, que entra só no PA HC Infra.</li>
         </ul>
       </div>
 

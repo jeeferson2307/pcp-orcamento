@@ -328,7 +328,9 @@ function buildComplete(ano) {
       const spam = tbSpam.get(kDist)?.valor ?? null;
       const qtdSupervisores = spam ? hcRevisado / spam : null;
       const paHcInfra = isHcBased ? hcRevisado / f.ocupacao : (hcRevisado / f.ocupacao) * 1.06;
-      const txOcupPaInfra = hcRevisado === 0 ? 1 : hcRevisado / paHcInfra;
+      // Taxa medida contra as PAs sem o buffer de 6% (Minutagem/Evento): não
+      // divide a Ocupação por 1,06, então a taxa = Ocupação em todos os tipos.
+      const txOcupPaInfra = hcRevisado === 0 ? 1 : hcRevisado / (hcRevisado / f.ocupacao);
       const receitaBodyshop = tbBodyshop.get(kDist)?.valor ?? 0;
       const receita = numeradorFaturamento * unitarioReajustado + receitaBodyshop;
 
