@@ -60,6 +60,15 @@ const FLAT_TABLES = {
   // CRUD genérico para entrar no Histórico de Alterações e nas Versões.
   // Turmas de Contratações Adicionais (Cadastros › Adicionais). Gravadas
   // pelo CRUD genérico para entrar no Histórico de Alterações e nas Versões.
+  tb_vigencia: {
+    pk: ['nom_operacao'],
+    label: 'Vigência das operações',
+    fields: [
+      { key: 'nom_operacao', label: 'Operação', type: 'text' },
+      { key: 'inicio', label: 'Início da vigência', type: 'text' },
+      { key: 'fim', label: 'Fim da vigência', type: 'text' },
+    ],
+  },
   tb_turmas_adicionais: {
     pk: ['id'],
     label: 'Contratações Adicionais (turmas)',

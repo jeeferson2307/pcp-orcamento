@@ -95,6 +95,25 @@ const Engine = (() => {
     // com as regras padrão na primeira abertura; nada já gravado é alterado.
     Formulas.garantirTabela();
     migrarContratacoesParaTurmas();
+    migrarVigencia();
+  }
+
+  // Vigência por operação: na primeira abertura, toda operação existente
+  // recebe jan/2027 a dez/2027 (período do orçamento em curso). Roda uma vez.
+  function migrarVigencia() {
+    const DB = window.DB;
+    if (DB.prepare(`SELECT 1 AS x FROM tb_config WHERE chave = 'migracao_vigencia'`).get()) return;
+    const ops = new Set([
+      ...DB.prepare('SELECT DISTINCT operacao AS op FROM cadastro_operacoes WHERE operacao IS NOT NULL').all().map(r => r.op),
+      ...DB.prepare('SELECT DISTINCT nom_operacao AS op FROM tb_premissas_dimens WHERE nom_operacao IS NOT NULL').all().map(r => r.op),
+    ]);
+    const tx = DB.transaction(() => {
+      const ins = DB.prepare('INSERT OR IGNORE INTO tb_vigencia (nom_operacao, inicio, fim) VALUES (?, ?, ?)');
+      for (const op of ops) ins.run(op, '2027-01-01', '2027-12-01');
+      DB.prepare('INSERT OR REPLACE INTO tb_config (chave, texto) VALUES (?, ?)')
+        .run('migracao_vigencia', JSON.stringify({ em: new Date().toISOString(), operacoes: ops.size, inicio: '2027-01-01', fim: '2027-12-01' }));
+    });
+    tx();
   }
 
   // Contratações Adicionais deixaram de ser digitadas mês a mês e passaram a

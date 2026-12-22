@@ -162,6 +162,7 @@ const ROTULO_TABELAS = {
   tb_parametros: 'Parâmetros',
   tb_parametros_calculados: 'Parâmetros calculados',
   tb_turmas_adicionais: 'Contratações Adicionais (turmas)',
+  tb_vigencia: 'Vigência',
 };
 
 const Versionamento = (() => {
@@ -375,6 +376,9 @@ const Versionamento = (() => {
   }
 
   function anoProjecaoPadrao() {
+    // Com vigência cadastrada, o orçamento vai até o último mês dela.
+    const lim = typeof limitesVigencia === 'function' ? limitesVigencia() : null;
+    if (lim) return Number(lim.fim.slice(0, 4));
     const anos = DB.prepare('SELECT referencia FROM tb_premissas_dimens WHERE referencia IS NOT NULL').all()
       .map(r => Number(r.referencia.slice(0, 4))).filter(a => !Number.isNaN(a));
     return anos.length ? Math.max(...anos) + 1 : new Date().getFullYear();

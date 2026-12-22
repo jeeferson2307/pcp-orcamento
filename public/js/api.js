@@ -27,6 +27,9 @@ const Api = {
       } else if (path === '/api/ciclo-projecao') {
         if (method === 'GET') result = { ciclo: Store.getCicloProjecao() };
         else if (method === 'PUT') result = Store.setCicloProjecao(body);
+      } else if (path === '/api/vigencia') {
+        if (method === 'GET') result = Store.getVigencias();
+        else if (method === 'PUT') result = Store.salvarVigencia(body);
       } else if (path === '/api/turmas-adicionais') {
         if (method === 'GET') result = Store.getTurmasAdicionais();
         else if (method === 'PUT') result = Store.salvarTurmaAdicional(body);

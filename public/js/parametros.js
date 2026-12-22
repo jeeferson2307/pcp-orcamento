@@ -279,7 +279,7 @@ async function renderParametrosGrupo(container, meta, grupo) {
   let previaTimer = null;
   let previaSeq = 0;
 
-  const anoPadrao = (meta.anoMaxDimens || new Date().getFullYear()) + 1;
+  const anoPadrao = meta.vigencia ? Number(meta.vigencia.fim.slice(0, 4)) : (meta.anoMaxDimens || new Date().getFullYear()) + 1;
   if (!pcEstado.ano) pcEstado.ano = anoPadrao;
   const anos = [];
   for (let a = meta.anoMinDimens || anoPadrao - 1; a <= anoPadrao; a++) anos.push(a);

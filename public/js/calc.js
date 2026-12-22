@@ -417,8 +417,48 @@ function buildComplete(ano) {
 // ---------------------------------------------------------------
 // TB_PROJECAO_FORECAST_FINAL
 // ---------------------------------------------------------------
-function buildFinal(ano, { responsavelPcp = null, apenasComCusto = true } = {}) {
+// ---------------------------------------------------------------
+// Vigência por operação (tb_vigencia). Operação sem vigência própria usa a
+// vigência padrão (a mais comum entre as cadastradas); sem nenhuma
+// cadastrada, não há corte.
+// ---------------------------------------------------------------
+function lerVigencias() {
+  let linhas = [];
+  try { linhas = DB.prepare('SELECT * FROM tb_vigencia ORDER BY nom_operacao').all(); } catch (_) { linhas = []; }
+  const porOp = new Map();
+  const conta = new Map();
+  for (const r of linhas) {
+    if (!r.inicio || !r.fim) continue;
+    porOp.set(r.nom_operacao, { inicio: r.inicio, fim: r.fim });
+    const k = `${r.inicio}|${r.fim}`;
+    conta.set(k, (conta.get(k) || 0) + 1);
+  }
+  let padrao = null;
+  if (conta.size) {
+    const [k] = [...conta.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0];
+    const [inicio, fim] = k.split('|');
+    padrao = { inicio, fim };
+  }
+  return { porOp, padrao, de: (op) => porOp.get(op) || padrao };
+}
+
+// Primeiro início e último fim entre as vigências (null sem nenhuma).
+function limitesVigencia() {
+  const v = [...lerVigencias().porOp.values()];
+  if (!v.length) return null;
+  return { inicio: v.map(x => x.inicio).sort()[0], fim: v.map(x => x.fim).sort().pop() };
+}
+
+function buildFinal(ano, { responsavelPcp = null, apenasComCusto = true, vigencia = true } = {}) {
   let rows = buildComplete(ano);
+  // Orçamento = só os meses dentro da vigência de cada operação.
+  if (vigencia) {
+    const vig = lerVigencias();
+    rows = rows.filter(r => {
+      const v = vig.de(r.operacao);
+      return !v || (r.referencia >= v.inicio && r.referencia <= v.fim);
+    });
+  }
   if (apenasComCusto) rows = rows.filter(r => (r.fte_financeiro ?? 0) !== 0);
   if (responsavelPcp) rows = rows.filter(r => r.responsavel_pcp === responsavelPcp);
   return rows;

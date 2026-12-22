@@ -1237,3 +1237,23 @@ a.pc-ref-link:hover { text-decoration: underline; }
 .filtros-corpo .filtros-linha .combo { display: block; min-width: 0; }
 @media (max-width: 1280px) { .filtros-corpo .filtros-linha { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 720px) { .filtros-corpo .filtros-linha { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Meses fora da vigência da operação (Dimensionamento): hachurados. */
+.ps-grid td.ps-fora { background-image: repeating-linear-gradient(135deg, transparent 0 5px, rgba(92, 100, 120, .12) 5px 7px); }
+.ps-grid td.ps-ro.ps-fora { color: var(--text-faint); }
+.ps-sw-fora { background: repeating-linear-gradient(135deg, var(--surface) 0 3px, rgba(92, 100, 120, .35) 3px 4px); }
+table.ps-grid.ps-grid-vig { width: auto; min-width: 0; }
+.ps-grid.ps-grid-vig th.ps-c-val { width: 170px; text-align: center; }
+.ps-grid.ps-grid-vig td.ps-ed { text-align: center; }
+.ps-grid.ps-grid-vig td.ps-ed .ps-in { text-align: center; width: 120px; }
+.ps-ciclo input[type="month"] { width: 172px; }
+
+/* Tela da operação › Sessão de Dimensionamento: vigência no orçamento. */
+.dm-vig { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-3) var(--sp-4); margin-bottom: var(--sp-4);
+  border: 1px solid color-mix(in srgb, var(--g) 30%, var(--border)); border-radius: var(--radius-md); background: color-mix(in srgb, var(--g) 4%, var(--surface)); }
+.dm-vig-rot { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: 13px; color: var(--g, var(--accent)); }
+.dm-vig-campo { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: 12.5px; color: var(--text-muted); font-weight: 500; }
+.dm-vig-campo input[type="month"] { width: 172px; }
+.dm-vig-info { color: var(--text-muted); }
+.op-chip-fora { background: repeating-linear-gradient(135deg, var(--surface-alt) 0 4px, rgba(92, 100, 120, .14) 4px 6px); color: var(--text-muted); }
+.op-proj-grid .fora { opacity: .55; background-image: repeating-linear-gradient(135deg, transparent 0 5px, rgba(92, 100, 120, .14) 5px 7px); }

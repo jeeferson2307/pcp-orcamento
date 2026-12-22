@@ -39,6 +39,7 @@ function psParse(text) {
 function psFormat(value, spec) {
   if (value == null || value === '' || (typeof value === 'number' && Number.isNaN(value))) return '';
   if (spec.format === 'select' || spec.format === 'text') return String(value);
+  if (spec.format === 'mes') return Fmt.mes(String(value));
   const n = Number(value);
   if (!Number.isFinite(n)) return String(value);
   const d = spec.decimals ?? 2;
@@ -50,6 +51,10 @@ function psFormat(value, spec) {
 // Texto da célula -> valor cru a gravar (desfaz o ×100 dos percentuais).
 function psToRaw(text, spec) {
   if (spec.format === 'select' || spec.format === 'text') return String(text ?? '').trim() || null;
+  if (spec.format === 'mes') {
+    const s = String(text ?? '').trim();
+    return s ? (psMesDoCabecalho(s) || NaN) : null;
+  }
   const n = psParse(text);
   if (n == null || Number.isNaN(n)) return n;
   return spec.format === 'percent' ? n / 100 : n;
@@ -87,7 +92,13 @@ async function psContexto(meta) {
   // Com Ciclo de projeção escolhido (tela de Dimensionamento), vale ele.
   const anoOrcar = (meta.anoMaxDimens || new Date().getFullYear()) + 1;
   const { ciclo } = await Api.get('/api/ciclo-projecao');
-  const fimAuto = [`${anoOrcar}-12-01`, max].filter(Boolean).sort().pop();
+  // Vigência por operação: no ciclo automático as colunas vão até o último
+  // mês de vigência (sem vigência cadastrada, até dezembro do ano a orçar).
+  const vigencias = await Api.get('/api/vigencia');
+  const vigPorOp = new Map(vigencias.lista.map(v => [v.nom_operacao, v]));
+  const vigenciaDe = (op) => vigPorOp.get(op) || vigencias.padrao || null;
+  const fimVig = vigencias.lista.map(v => v.fim).filter(Boolean).sort().pop();
+  const fimAuto = fimVig || [`${anoOrcar}-12-01`, max].filter(Boolean).sort().pop();
   const inicioAuto = min || `${anoOrcar}-01-01`;
   const fim = ciclo ? ciclo.fim : fimAuto;
   const inicio = ciclo ? ciclo.inicio : inicioAuto;
@@ -122,7 +133,9 @@ async function psContexto(meta) {
     return (anteriores.length ? anteriores[anteriores.length - 1] : lista[0]).tipo_dimens;
   }
 
+  const foraVigencia = (op, mes) => { const v = vigenciaDe(op); return !!(v && v.inicio && (mes < v.inicio || mes > v.fim)); };
   return { meta, months, mesBase, mesBaseDe, mesBasePorOp, premissas, tipoPara, anoProjecao: Number(fim.slice(0, 4)),
+           vigencias, vigenciaDe, foraVigencia,
            ciclo, cicloAuto: { inicio: inicioAuto, fim: fimAuto } };
 }
 
@@ -256,6 +269,7 @@ function psAbaDimens(def) {
               cells[m] = { v: null, editable: false, title: g.sub ? 'Sem projeção para este mês' : 'Operação sem registro de Dimensionamento — use "Novo registro"' };
             }
           }
+          for (const m of ctx.months) if (ctx.foraVigencia(g.op, m)) cells[m].fora = true;
           return { id: `${g.op}|${g.sub}`, op: g.op, sub: g.sub || '—', tipo: g.sub, cells };
         });
       return { columns: psColunasMeses(ctx), rows };
@@ -605,6 +619,47 @@ async function psFormTurma(meta, turma, cfg, aoSalvar) {
   }, { size: 'form' });
 }
 
+// Vigência de cada operação (Dimensionamento): o orçamento só considera os
+// meses entre início e fim. Os meses reais fora dela continuam servindo de
+// base para a projeção.
+function psAbaVigencia() {
+  const spec = { format: 'mes' };
+  const colunas = [
+    { key: 'inicio', label: 'Início da vigência', spec },
+    { key: 'fim', label: 'Fim da vigência', spec },
+  ];
+  return {
+    key: 'tb_vigencia',
+    label: 'Vigência',
+    spec,
+    subLabel: null,
+    agg: null,
+    semMeses: true,
+    note: 'Início e fim da vigência de cada operação (mês/ano, ex.: jan/27). O orçamento (Painel, Analítico e versões) só considera os meses dentro dela; os meses reais anteriores continuam servindo de base para a projeção. Nas outras abas, os meses fora da vigência aparecem hachurados.',
+    async load(ctx) {
+      const rows = ctx.vigencias.lista.map(v => {
+        const title = v.propria ? '' : 'Sem vigência própria: usa a vigência padrão (a mais comum). Salve para fixar.';
+        return {
+          id: v.nom_operacao, op: v.nom_operacao, sub: '',
+          cells: {
+            inicio: { v: v.inicio, editable: true, title },
+            fim: { v: v.fim, editable: true, title },
+          },
+        };
+      });
+      return { columns: colunas, rows };
+    },
+    async save(changes) {
+      const porOp = new Map();
+      for (const { row, col, value } of changes) {
+        if (!porOp.has(row.op)) porOp.set(row.op, { nom_operacao: row.op, inicio: row.cells.inicio.v, fim: row.cells.fim.v });
+        porOp.get(row.op)[col.key] = value;
+      }
+      for (const v of porOp.values()) await Api.put('/api/vigencia', v);
+    },
+  };
+}
+
 // ---------- definição das guias ----------
 
 const PS_DIMENS_CAMPOS = [
@@ -627,7 +682,7 @@ const PS_GUIAS = {
     titulo: 'Dimensionamento',
     icon: 'sliders-horizontal',
     intro: 'Mês real (mês-base) editável; meses seguintes projetados pelo motor de cálculo e bloqueados.',
-    abas: () => PS_DIMENS_CAMPOS.map(psAbaDimens),
+    abas: () => [...PS_DIMENS_CAMPOS.map(psAbaDimens), psAbaVigencia()],
     acoes: [{ id: 'novo-dimens', label: 'Novo registro', icon: 'plus', onClick: psNovoRegistroDimens }],
   },
   overstaff: {
@@ -877,6 +932,7 @@ async function renderPlanilhaPage(container, meta, opts) {
         <span><i class="ps-sw ps-sw-dirty"></i>Alterada, ainda não salva</span>
         <span><i class="ps-sw ps-sw-calc"></i>Calculada pelo motor (bloqueada)</span>
         <span><i class="ps-sw ps-sw-ro"></i>Bloqueada</span>
+        <span><i class="ps-sw ps-sw-fora"></i>Fora da vigência (não entra no orçamento)</span>
         ${modoOp ? '' : '<span><i class="ps-sw ps-sw-lock"></i>Outra operação (edite uma por vez)</span>'}
         <span>Dica: cole um bloco copiado do Excel em qualquer célula · Enter/↑/↓ mudam de linha</span>
       </div>
@@ -1069,9 +1125,11 @@ async function renderPlanilhaPage(container, meta, opts) {
   function celulaHtml(row, col, r, c) {
     const cell = row.cells[col.key] || { v: null, editable: false };
     const spec = specDe(col);
+    const avisoVig = 'Fora da vigência da operação: não entra no orçamento';
     if (!cell.editable) {
-      const cls = cell.calc ? 'ps-ro ps-calc' : 'ps-ro';
-      return `<td class="${cls}" title="${escapeHtml(cell.title || '')}">${escapeHtml(psFormat(cell.v, spec))}</td>`;
+      const cls = (cell.calc ? 'ps-ro ps-calc' : 'ps-ro') + (cell.fora ? ' ps-fora' : '');
+      const title = [cell.title, cell.fora ? avisoVig : ''].filter(Boolean).join(' · ');
+      return `<td class="${cls}" title="${escapeHtml(title)}">${escapeHtml(psFormat(cell.v, spec))}</td>`;
     }
     const k = dkey(row, col);
     const sujo = st.dirty.has(k);
@@ -1079,9 +1137,9 @@ async function renderPlanilhaPage(container, meta, opts) {
     const aria = `${row.op}${row.sub ? ', ' + row.sub : ''}, ${col.label}`;
     if (spec.format === 'select') {
       const opts = ['', ...spec.options];
-      return `<td class="ps-ed${sujo ? ' ps-dirty' : ''}"><select class="ps-in" data-r="${r}" data-c="${c}" aria-label="${escapeHtml(aria)}">${opts.map(o => `<option value="${escapeHtml(o)}" ${o === texto ? 'selected' : ''}>${escapeHtml(o || '—')}</option>`).join('')}</select></td>`;
+      return `<td class="ps-ed${sujo ? ' ps-dirty' : ''}${cell.fora ? ' ps-fora' : ''}"><select class="ps-in" data-r="${r}" data-c="${c}" aria-label="${escapeHtml(aria)}">${opts.map(o => `<option value="${escapeHtml(o)}" ${o === texto ? 'selected' : ''}>${escapeHtml(o || '—')}</option>`).join('')}</select></td>`;
     }
-    return `<td class="ps-ed${sujo ? ' ps-dirty' : ''}"><input class="ps-in" inputmode="decimal" data-r="${r}" data-c="${c}" value="${escapeHtml(texto)}" aria-label="${escapeHtml(aria)}"></td>`;
+    return `<td class="ps-ed${sujo ? ' ps-dirty' : ''}${cell.fora ? ' ps-fora' : ''}"${cell.fora ? ` title="${escapeHtml(avisoVig + ' (serve de base para a projeção)')}"` : (cell.title ? ` title="${escapeHtml(cell.title)}"` : '')}><input class="ps-in" inputmode="${spec.format === 'mes' ? 'text' : 'decimal'}" data-r="${r}" data-c="${c}" value="${escapeHtml(texto)}" aria-label="${escapeHtml(aria)}"></td>`;
   }
 
   function agregado(valores, tipo) {
@@ -1167,6 +1225,8 @@ async function renderPlanilhaPage(container, meta, opts) {
         ${cols.map((col, c) => `<td class="ps-agg" data-foot-c="${c}"></td>`).join('')}<td class="ps-agg" data-foot-all></td></tr></tfoot>`;
     }
     grid.innerHTML = html;
+    // Aba de vigência: duas colunas de mês, tabela estreita.
+    grid.classList.toggle('ps-grid-vig', a.key === 'tb_vigencia');
     desenharTurmas();
     aplicarBloqueio();
     atualizarAgregados();
@@ -1413,7 +1473,7 @@ async function renderPlanilhaPage(container, meta, opts) {
       if (!row || !col) continue;
       const value = psToRaw(texto, specDe(col));
       if (typeof value === 'number' && Number.isNaN(value)) {
-        erros.push(`${row.op}${row.sub ? ' · ' + row.sub : ''} · ${col.label}: "${texto}" não é um número`);
+        erros.push(`${row.op}${row.sub ? ' · ' + row.sub : ''} · ${col.label}: "${texto}" ${specDe(col).format === 'mes' ? 'não é um mês válido (use jan/27 ou 01/2027)' : 'não é um número'}`);
         continue;
       }
       changes.push({ row, col, cell: row.cells[col.key] || {}, value });

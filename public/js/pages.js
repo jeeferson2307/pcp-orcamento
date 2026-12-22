@@ -25,8 +25,10 @@ function yearOptions(meta, selected) {
 // Mesmo intervalo de yearOptions, mas como array de strings (pro multi-combo
 // de Ano do Painel Gerencial, que não usa <option> nativa).
 function dynamicYearList(meta) {
-  const min = meta?.anoMinDimens ?? new Date().getFullYear();
-  const max = (meta?.anoMaxDimens ?? new Date().getFullYear()) + 1;
+  // Com vigência cadastrada, só os anos dela (o orçamento não tem outros).
+  const vig = meta?.vigencia;
+  const min = vig ? Number(vig.inicio.slice(0, 4)) : (meta?.anoMinDimens ?? new Date().getFullYear());
+  const max = vig ? Number(vig.fim.slice(0, 4)) : (meta?.anoMaxDimens ?? new Date().getFullYear()) + 1;
   const opts = [];
   for (let a = min; a <= max; a++) opts.push(String(a));
   return opts;

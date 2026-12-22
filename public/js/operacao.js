@@ -306,6 +306,15 @@ async function renderOperacaoConfig(container, meta, op) {
           </div>
           <button type="button" class="primary" id="dm-novo">${Icon('plus')} Novo</button>
         </div>
+        <div class="dm-vig" id="dm-vig" role="group" aria-labelledby="dm-vig-rot">
+          <span class="dm-vig-rot" id="dm-vig-rot">${Icon('calendar')} Vigência no orçamento</span>
+          <label class="dm-vig-campo">Início <input type="month" id="dm-vig-ini"></label>
+          <label class="dm-vig-campo">Fim <input type="month" id="dm-vig-fim"></label>
+          <span class="small dm-vig-info" id="dm-vig-info"></span>
+          <span class="ps-spacer"></span>
+          <button type="button" id="dm-vig-desc">Descartar</button>
+          <button type="button" class="primary" id="dm-vig-salvar">${Icon('save')} Salvar vigência</button>
+        </div>
         <div id="dm-lista" class="dm-lista"></div>
         <details class="op-proj"><summary>Projeção do motor (somente leitura)</summary><div class="op-proj-tab" id="dm-proj-tab"></div></details>
       </section>
@@ -399,8 +408,54 @@ async function opSessaoDimensionamento($, meta, op) {
     st.form = null;
     st.novo = false;
     desenhar();
+    desenharVigencia();
     await desenharProjecao();
   }
+
+  // Vigência da operação no orçamento: só os meses entre início e fim entram
+  // no Painel, no Analítico e nas versões (os meses reais anteriores seguem
+  // servindo de base para a projeção).
+  const vigGravada = () => st.ctx.vigenciaDe(op) || { inicio: null, fim: null };
+  const vigSuja = () => {
+    if (!st.ctx) return false;
+    const v = vigGravada();
+    return $('#dm-vig-ini').value !== (v.inicio || '').slice(0, 7) || $('#dm-vig-fim').value !== (v.fim || '').slice(0, 7);
+  };
+  function infoVigencia() {
+    const ini = $('#dm-vig-ini').value, fim = $('#dm-vig-fim').value;
+    let txt = '';
+    if (ini && fim && ini <= fim) {
+      const n = (Number(fim.slice(0, 4)) - Number(ini.slice(0, 4))) * 12 + Number(fim.slice(5, 7)) - Number(ini.slice(5, 7)) + 1;
+      txt = `${n} ${n === 1 ? 'mês' : 'meses'} no orçamento`;
+    } else if (ini && fim) {
+      txt = 'O início precisa ser antes do fim.';
+    }
+    const propria = st.ctx.vigencias.lista.find(v => v.nom_operacao === op)?.propria;
+    if (!propria && !vigSuja()) txt += (txt ? ' · ' : '') + 'usando a vigência padrão (salve para fixar)';
+    $('#dm-vig-info').textContent = txt;
+    const sujo = vigSuja();
+    $('#dm-vig-salvar').disabled = !sujo;
+    $('#dm-vig-desc').disabled = !sujo;
+  }
+  function desenharVigencia() {
+    const v = vigGravada();
+    $('#dm-vig-ini').value = (v.inicio || '').slice(0, 7);
+    $('#dm-vig-fim').value = (v.fim || '').slice(0, 7);
+    infoVigencia();
+  }
+  $('#dm-vig-ini').oninput = infoVigencia;
+  $('#dm-vig-fim').oninput = infoVigencia;
+  $('#dm-vig-ini').onchange = infoVigencia;
+  $('#dm-vig-fim').onchange = infoVigencia;
+  $('#dm-vig-desc').onclick = desenharVigencia;
+  $('#dm-vig-salvar').onclick = async () => {
+    const ini = $('#dm-vig-ini').value, fim = $('#dm-vig-fim').value;
+    try {
+      await Api.put('/api/vigencia', { nom_operacao: op, inicio: ini ? ini + '-01' : '', fim: fim ? fim + '-01' : '' });
+      toast(`Vigência de ${op}: ${Fmt.mes(ini + '-01')} a ${Fmt.mes(fim + '-01')}.`);
+      await carregar();
+    } catch (e) { toast(e.message, true); }
+  };
 
   function separador(r, acoes = '') {
     const base = r.referencia === st.ctx.mesBaseDe(op);
@@ -409,6 +464,7 @@ async function opSessaoDimensionamento($, meta, op) {
       <h4 class="dm-sep-mes">${escapeHtml(opMesExtenso(r.referencia))}</h4>
       <span class="op-chip">${escapeHtml(r.tipo_dimens || '—')}</span>
       ${base ? '<span class="op-chip op-chip-escala">mês-base</span>' : ''}
+      ${st.ctx.foraVigencia(op, r.referencia) ? '<span class="op-chip op-chip-fora" title="Serve de base para a projeção, mas não entra no orçamento">fora da vigência</span>' : ''}
       <span class="dm-sep-linha" aria-hidden="true"></span>
       ${acoes}
     </div>`;
@@ -576,6 +632,7 @@ async function opSessaoDimensionamento($, meta, op) {
     const baseOp = st.ctx.mesBaseDe(op);
     const reais = st.registros.filter(r => !baseOp || r.referencia <= baseOp);
     const linhas = [...reais.map(r => ({ ...r, real: true, minutagem: opMinutagem(r) })), ...projecao];
+    const fora = (r) => st.ctx.foraVigencia(op, r.referencia);
     const cols = [
       { key: 'volume', label: 'Volume', format: 'number', decimals: 0 },
       { key: 'tma', label: 'TMA', format: 'number', decimals: 1 },
@@ -584,11 +641,11 @@ async function opSessaoDimensionamento($, meta, op) {
       { key: 'minutagem', label: 'Minutagem', format: 'number', decimals: 1 },
     ];
     $('#dm-proj-tab').innerHTML = linhas.length ? `<table class="op-proj-grid">
-      <thead><tr><th scope="col">Indicador</th>${linhas.map(r => `<th scope="col" class="${r.real ? 'real' : ''}">${Fmt.mes(r.referencia)}${r.real ? '<br><small>real</small>' : ''}</th>`).join('')}</tr></thead>
-      <tbody>${cols.map(c => `<tr><th scope="row">${c.label}</th>${linhas.map(r => `<td class="${r.real ? 'real' : ''}">${escapeHtml(psFormat(r[c.key], c))}</td>`).join('')}</tr>`).join('')}</tbody>
+      <thead><tr><th scope="col">Indicador</th>${linhas.map(r => `<th scope="col" class="${r.real ? 'real' : ''}${fora(r) ? ' fora' : ''}"${fora(r) ? ' title="Fora da vigência: não entra no orçamento"' : ''}>${Fmt.mes(r.referencia)}${r.real ? '<br><small>real</small>' : ''}</th>`).join('')}</tr></thead>
+      <tbody>${cols.map(c => `<tr><th scope="row">${c.label}</th>${linhas.map(r => `<td class="${r.real ? 'real' : ''}${fora(r) ? ' fora' : ''}">${escapeHtml(psFormat(r[c.key], c))}</td>`).join('')}</tr>`).join('')}</tbody>
     </table>` : '<p class="small">Sem projeção.</p>';
   }
 
   await carregar();
-  return { sujo: () => !!(st.form && (st.editando != null || st.novo) && st.form.sujo()) };
+  return { sujo: () => !!(st.form && (st.editando != null || st.novo) && st.form.sujo()) || vigSuja() };
 }

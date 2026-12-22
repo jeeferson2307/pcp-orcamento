@@ -56,6 +56,8 @@ const Store = {
     return {
       filiais, operacoes, tiposDimens, responsaveis, gerentes, centrosCusto,
       anoMinDimens, anoMaxDimens, filiaisPorOperacao,
+      // Primeiro início e último fim das vigências (null sem nenhuma).
+      vigencia: limitesVigencia(),
       wideTables: WIDE_TABLES,
       flatTables: Object.fromEntries(Object.entries(FLAT_TABLES).map(([k, v]) => [k, { ...v, columns: columnsOf(k) }])),
       tiposFaturamento: Store.getTiposFaturamento(),
@@ -281,6 +283,40 @@ const Store = {
     return Store.deleteFlat('tb_turmas_adicionais', atual);
   },
 
+  // Vigência por operação (Cadastros › Dimensionamento › Vigência).
+  // `propria`: false quando a operação ainda usa a vigência padrão.
+  getVigencias() {
+    const vig = lerVigencias();
+    const ops = new Set([
+      ...DB.prepare('SELECT DISTINCT operacao AS op FROM cadastro_operacoes WHERE operacao IS NOT NULL').all().map(r => r.op),
+      ...DB.prepare('SELECT DISTINCT nom_operacao AS op FROM tb_premissas_dimens WHERE nom_operacao IS NOT NULL').all().map(r => r.op),
+    ]);
+    const lista = [...ops].sort((a, b) => a.localeCompare(b, 'pt-BR')).map(op => {
+      const v = vig.de(op);
+      return { nom_operacao: op, inicio: v ? v.inicio : null, fim: v ? v.fim : null, propria: vig.porOp.has(op) };
+    });
+    return { lista, padrao: vig.padrao };
+  },
+
+  salvarVigencia(v) {
+    const op = String((v && v.nom_operacao) || '').trim();
+    if (!op) throw new Error('Informe a operação.');
+    const mes = (s) => {
+      const m = String(s || '').match(/^(\d{4})-(\d{2})/);
+      if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) return null;
+      return `${m[1]}-${m[2]}-01`;
+    };
+    const inicio = mes(v.inicio), fim = mes(v.fim);
+    if (!inicio || !fim) throw new Error(`${op}: informe o início e o fim da vigência (mês/ano).`);
+    if (inicio > fim) throw new Error(`${op}: o início da vigência precisa ser antes do fim.`);
+    const meses = (Number(fim.slice(0, 4)) - Number(inicio.slice(0, 4))) * 12 + Number(fim.slice(5, 7)) - Number(inicio.slice(5, 7)) + 1;
+    if (meses > 60) throw new Error(`${op}: a vigência pode ter no máximo 60 meses.`);
+    const reg = { nom_operacao: op, inicio, fim };
+    if (DB.prepare('SELECT 1 AS x FROM tb_vigencia WHERE nom_operacao = ?').get(op)) Store.putFlat('tb_vigencia', reg);
+    else Store.postFlat('tb_vigencia', reg);
+    return { ok: true, ...reg };
+  },
+
   getProjecaoSemAjuste(ano) {
     DB.exec('SAVEPOINT ps_sem_ajuste');
     try {
@@ -486,7 +522,8 @@ const Store = {
     } else {
       const anosDimens = DB.prepare('SELECT referencia FROM tb_premissas_dimens WHERE referencia IS NOT NULL').all()
         .map(r => Number(r.referencia.slice(0, 4))).filter(a => !Number.isNaN(a));
-      anoProjetar = anosDimens.length ? Math.max(...anosDimens) + 1 : new Date().getFullYear();
+      const lim = limitesVigencia();
+      anoProjetar = lim ? Number(lim.fim.slice(0, 4)) : (anosDimens.length ? Math.max(...anosDimens) + 1 : new Date().getFullYear());
     }
 
     let rows = buildFinal(anoProjetar, { responsavelPcp: responsavel || null, apenasComCusto: apenasComCusto !== false });
@@ -530,7 +567,8 @@ const Store = {
     } else {
       const anosDimens = DB.prepare('SELECT referencia FROM tb_premissas_dimens WHERE referencia IS NOT NULL').all()
         .map(r => Number(r.referencia.slice(0, 4))).filter(a => !Number.isNaN(a));
-      anoProjetar = anosDimens.length ? Math.max(...anosDimens) + 1 : new Date().getFullYear();
+      const lim = limitesVigencia();
+      anoProjetar = lim ? Number(lim.fim.slice(0, 4)) : (anosDimens.length ? Math.max(...anosDimens) + 1 : new Date().getFullYear());
     }
 
     // Base sem os 4 filtros "relativos" (responsável/gerente/operação/centro
