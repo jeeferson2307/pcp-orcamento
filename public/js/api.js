@@ -24,6 +24,9 @@ const Api = {
         if (method === 'POST') result = Store.limparForaDoCadastro();
       } else if (path === '/api/projecao') {
         result = Store.getProjecao(q.ano);
+      } else if (path === '/api/ciclo-projecao') {
+        if (method === 'GET') result = { ciclo: Store.getCicloProjecao() };
+        else if (method === 'PUT') result = Store.setCicloProjecao(body);
       } else if (path === '/api/base-distribuicao') {
         result = Store.getBaseDistribuicao(q.ano);
       } else if (path === '/api/projecao-sem-ajuste') {

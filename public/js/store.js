@@ -206,6 +206,37 @@ const Store = {
     }));
   },
 
+  // Ciclo de projeção escolhido na tela de Dimensionamento: primeiro e último
+  // mês das planilhas de cadastro. null = automático (do primeiro mês
+  // cadastrado até dezembro do ano a orçar).
+  getCicloProjecao() {
+    try {
+      const c = JSON.parse(Versionamento.getConfig('ciclo_projecao') || 'null');
+      return c && c.inicio && c.fim ? { inicio: c.inicio, fim: c.fim } : null;
+    } catch (_) { return null; }
+  },
+
+  setCicloProjecao(ciclo) {
+    if (!ciclo || (!ciclo.inicio && !ciclo.fim)) {
+      Versionamento.setConfig('ciclo_projecao', '');
+      notifyChanged();
+      return { ciclo: null };
+    }
+    const mes = (s) => {
+      const m = String(s || '').match(/^(\d{4})-(\d{2})/);
+      if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) return null;
+      return `${m[1]}-${m[2]}-01`;
+    };
+    const inicio = mes(ciclo.inicio), fim = mes(ciclo.fim);
+    if (!inicio || !fim) throw new Error('Informe o mês de início e o mês de fim do ciclo.');
+    if (inicio > fim) throw new Error('O início do ciclo precisa ser antes do fim.');
+    const meses = (Number(fim.slice(0, 4)) - Number(inicio.slice(0, 4))) * 12 + Number(fim.slice(5, 7)) - Number(inicio.slice(5, 7)) + 1;
+    if (meses > 60) throw new Error('O ciclo pode ter no máximo 60 meses.');
+    Versionamento.setConfig('ciclo_projecao', JSON.stringify({ inicio, fim }));
+    notifyChanged();
+    return { ciclo: { inicio, fim } };
+  },
+
   getProjecaoSemAjuste(ano) {
     DB.exec('SAVEPOINT ps_sem_ajuste');
     try {

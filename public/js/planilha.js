@@ -84,9 +84,13 @@ async function psContexto(meta) {
   }
   // Horizonte: do primeiro mês cadastrado até dezembro do ano a orçar (o ano
   // seguinte ao último mês real de Dimensionamento — mesmo critério do Painel).
+  // Com Ciclo de projeção escolhido (tela de Dimensionamento), vale ele.
   const anoOrcar = (meta.anoMaxDimens || new Date().getFullYear()) + 1;
-  const fim = [`${anoOrcar}-12-01`, max].filter(Boolean).sort().pop();
-  const inicio = min || `${anoOrcar}-01-01`;
+  const { ciclo } = await Api.get('/api/ciclo-projecao');
+  const fimAuto = [`${anoOrcar}-12-01`, max].filter(Boolean).sort().pop();
+  const inicioAuto = min || `${anoOrcar}-01-01`;
+  const fim = ciclo ? ciclo.fim : fimAuto;
+  const inicio = ciclo ? ciclo.inicio : inicioAuto;
   const months = monthRange(inicio, fim);
 
   // Mês-base POR OPERAÇÃO: mesmo critério de calc.js/buildForecast (o último
@@ -118,7 +122,8 @@ async function psContexto(meta) {
     return (anteriores.length ? anteriores[anteriores.length - 1] : lista[0]).tipo_dimens;
   }
 
-  return { meta, months, mesBase, mesBaseDe, mesBasePorOp, premissas, tipoPara, anoProjecao: Number(fim.slice(0, 4)) };
+  return { meta, months, mesBase, mesBaseDe, mesBasePorOp, premissas, tipoPara, anoProjecao: Number(fim.slice(0, 4)),
+           ciclo, cicloAuto: { inicio: inicioAuto, fim: fimAuto } };
 }
 
 function psColunasMeses(ctx) {
@@ -651,6 +656,14 @@ async function renderPlanilhaPage(container, meta, opts) {
         <div class="search-input ps-busca"${modoOp ? ' style="display:none"' : ''}><span data-icon="search"></span><input type="text" id="ps-busca" placeholder="Buscar operação…" aria-label="Buscar operação"></div>
         <label class="ps-filtro" id="ps-filial-wrap">Filial <select id="ps-filial"></select></label>
         <label class="ps-filtro" id="ps-ano-wrap">Ano <select id="ps-ano"></select></label>
+        <div class="ps-ciclo" id="ps-ciclo" role="group" aria-label="Ciclo de projeção" hidden>
+          <span class="ps-ciclo-rot">Ciclo de projeção</span>
+          <input type="month" id="ps-ciclo-ini" aria-label="Início do ciclo (mês)" title="Primeiro mês do ciclo">
+          <span class="small">a</span>
+          <input type="month" id="ps-ciclo-fim" aria-label="Fim do ciclo (mês)" title="Último mês do ciclo">
+          <span class="ps-ciclo-tag small" id="ps-ciclo-tag"></span>
+          <button type="button" class="ps-ciclo-auto" id="ps-ciclo-auto" title="Volta ao ciclo automático: do primeiro mês cadastrado até dezembro do ano a orçar">Automático</button>
+        </div>
         <span class="small" id="ps-info"></span>
         <span class="ps-editando" id="ps-editando" role="status" aria-live="polite"></span>
         <span class="ps-spacer"></span>
@@ -753,7 +766,38 @@ async function renderPlanilhaPage(container, meta, opts) {
       else if (!modoOp && st.ctx.mesBase) notas.push('Mês-base por operação: o último mês real de cada uma.');
     }
     $('#ps-note').textContent = notas.filter(Boolean).join(' ');
+    desenharCiclo();
     desenhar();
+  }
+
+  // Ciclo de projeção (só na guia Dimensionamento): mês de início e de fim das
+  // colunas de todas as planilhas de cadastro e da projeção.
+  function desenharCiclo() {
+    const box = $('#ps-ciclo');
+    const visivel = !modoOp && st.guia === 'dimensionamento';
+    box.hidden = !visivel;
+    if (!visivel) return;
+    const c = st.ctx.ciclo || st.ctx.cicloAuto;
+    $('#ps-ciclo-ini').value = c.inicio.slice(0, 7);
+    $('#ps-ciclo-fim').value = c.fim.slice(0, 7);
+    $('#ps-ciclo-tag').textContent = st.ctx.ciclo ? `${st.ctx.months.length} meses` : `Automático · ${st.ctx.months.length} meses`;
+    $('#ps-ciclo-auto').hidden = !st.ctx.ciclo;
+  }
+
+  async function mudarCiclo(limpar) {
+    if (st.dirty.size) {
+      toast('Salve ou descarte as alterações antes de mudar o ciclo.', true);
+      desenharCiclo();
+      return;
+    }
+    const ini = $('#ps-ciclo-ini').value, fim = $('#ps-ciclo-fim').value;
+    if (!limpar && (!ini || !fim)) return;
+    try {
+      await Api.put('/api/ciclo-projecao', limpar ? {} : { inicio: ini + '-01', fim: fim + '-01' });
+      st.ano = '';
+      await carregar();
+      toast(limpar ? 'Ciclo de projeção automático.' : `Ciclo de projeção: ${Fmt.mes(ini + '-01')} a ${Fmt.mes(fim + '-01')}.`);
+    } catch (e) { toast(e.message, true); desenharCiclo(); }
   }
 
   function celulaHtml(row, col, r, c) {
@@ -1273,6 +1317,9 @@ async function renderPlanilhaPage(container, meta, opts) {
   $('#ps-busca').oninput = (e) => { st.busca = e.target.value; st.foco = null; desenhar(); };
   $('#ps-filial').onchange = (e) => { st.filial = e.target.value; st.foco = null; desenhar(); };
   $('#ps-ano').onchange = (e) => { st.ano = e.target.value; st.foco = null; desenhar(); };
+  $('#ps-ciclo-ini').onchange = () => mudarCiclo(false);
+  $('#ps-ciclo-fim').onchange = () => mudarCiclo(false);
+  $('#ps-ciclo-auto').onclick = () => mudarCiclo(true);
 
   desenharAbas();
   await carregar();
