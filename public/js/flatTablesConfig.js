@@ -58,6 +58,22 @@ const FLAT_TABLES = {
   tb_ajuste_premissas: { pk: ['referencia', 'nom_operacao'], label: 'Ajuste de Premissas' },
   // Fórmulas do motor (Configurações › Parâmetros calculados). Gravadas pelo
   // CRUD genérico para entrar no Histórico de Alterações e nas Versões.
+  // Turmas de Contratações Adicionais (Cadastros › Adicionais). Gravadas
+  // pelo CRUD genérico para entrar no Histórico de Alterações e nas Versões.
+  tb_turmas_adicionais: {
+    pk: ['id'],
+    label: 'Contratações Adicionais (turmas)',
+    fields: [
+      { key: 'nom_operacao', label: 'Operação', type: 'text' },
+      { key: 'unidade', label: 'Filial', type: 'text' },
+      { key: 'data_inicio', label: 'Início do treinamento', type: 'text' },
+      { key: 'dias', label: 'Dias de treinamento', type: 'number' },
+      { key: 'contagem', label: 'Contagem dos dias', type: 'text' },
+      { key: 'escala', label: 'Dias úteis por semana', type: 'number' },
+      { key: 'agentes', label: 'Agentes', type: 'number' },
+      { key: 'observacao', label: 'Observação', type: 'text' },
+    ],
+  },
   tb_parametros_calculados: {
     pk: ['codigo'],
     label: 'Parâmetros calculados',

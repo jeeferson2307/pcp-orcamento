@@ -237,6 +237,50 @@ const Store = {
     return { ciclo: { inicio, fim } };
   },
 
+  // Contratações Adicionais por turma de treinamento (Cadastros › Adicionais).
+  // O rateio mensal é do motor (Turmas.distribuir, em calendario.js).
+  getTurmasAdicionais() {
+    return DB.prepare('SELECT * FROM tb_turmas_adicionais ORDER BY nom_operacao, unidade, data_inicio, rowid').all();
+  },
+
+  salvarTurmaAdicional(t) {
+    const op = String((t && t.nom_operacao) || '').trim();
+    const unidade = String((t && t.unidade) || '').trim();
+    if (!op || !unidade) throw new Error('Escolha a operação e a filial.');
+    if (!DB.prepare('SELECT 1 AS x FROM cadastro_operacoes WHERE operacao = ? AND filial = ?').get(op, unidade)) {
+      throw new Error(`${op} · ${unidade} não está no Cadastro Operações.`);
+    }
+    if (Turmas.parseData(t.data_inicio) == null) throw new Error('Informe uma data de início válida.');
+    const dias = Number(t.dias);
+    if (!Number.isInteger(dias) || dias < 1 || dias > Turmas.MAX_DIAS) {
+      throw new Error(`Dias de treinamento: um número inteiro de 1 a ${Turmas.MAX_DIAS}.`);
+    }
+    const escala = Number(t.escala);
+    if (escala !== 5 && escala !== 6) throw new Error('Dias úteis por semana: 5 ou 6.');
+    const agentes = Number(t.agentes);
+    if (!Number.isFinite(agentes) || agentes <= 0 || agentes > 100000) throw new Error('Informe a quantidade de agentes (maior que zero).');
+    const reg = {
+      id: t.id ? String(t.id) : null, nom_operacao: op, unidade,
+      data_inicio: String(t.data_inicio).slice(0, 10), dias,
+      contagem: t.contagem === 'uteis' ? 'uteis' : 'corridos', escala, agentes,
+      observacao: String(t.observacao || '').trim().slice(0, 200) || null,
+    };
+    const existe = reg.id && DB.prepare('SELECT id FROM tb_turmas_adicionais WHERE id = ?').get(reg.id);
+    if (existe) {
+      Store.putFlat('tb_turmas_adicionais', reg);
+    } else {
+      reg.id = reg.id || `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+      Store.postFlat('tb_turmas_adicionais', reg);
+    }
+    return { ok: true, id: reg.id };
+  },
+
+  excluirTurmaAdicional(id) {
+    const atual = DB.prepare('SELECT * FROM tb_turmas_adicionais WHERE id = ?').get(String(id));
+    if (!atual) throw new Error('Turma não encontrada.');
+    return Store.deleteFlat('tb_turmas_adicionais', atual);
+  },
+
   getProjecaoSemAjuste(ano) {
     DB.exec('SAVEPOINT ps_sem_ajuste');
     try {
@@ -343,6 +387,20 @@ const Store = {
         porTabela[t] = linhas.length;
         total += linhas.length;
       }
+      if (existe.has('tb_turmas_adicionais')) {
+        const turmas = DB.prepare(`SELECT * FROM tb_turmas_adicionais t WHERE NOT EXISTS
+          (SELECT 1 FROM cadastro_operacoes c WHERE c.operacao = t.nom_operacao AND c.filial = t.unidade)`).all();
+        for (const row of turmas) {
+          DB.prepare('DELETE FROM tb_turmas_adicionais WHERE id = ?').run(row.id);
+          for (const c of Object.keys(row)) {
+            if (c !== 'id' && row[c] != null) Versionamento.registrar({ acao: 'excluiu', tabela: 'tb_turmas_adicionais', chaveObj: row, campo: c, antes: row[c], depois: null });
+          }
+        }
+        if (turmas.length) {
+          porTabela.tb_turmas_adicionais = turmas.length;
+          total += turmas.length;
+        }
+      }
     });
     tx();
     if (total) notifyChanged();
@@ -445,8 +503,10 @@ const Store = {
   // gráficos (Headcount, Volume/Chamadas, TMA e Receita Bruta x mês).
   // Ano e Mês são opcionais/seleção múltipla (lista vazia = "Todos" = sem
   // filtro naquela dimensão) — mesmo padrão de Operação/Centro de Custo.
-  getDashboard({ ano, mes, groupBy, drillBy, responsavel, gerente, operacao, centroCusto }) {
+  getDashboard({ ano, mes, groupBy, drillBy, responsavel, gerente, operacao, centroCusto, filial }) {
     const allowed = new Set(['diretoria', 'site', 'cliente', 'referencia', 'operacao', 'desc_centro_custo']);
+    // Filial (site) é seleção múltipla, como Operação e Centro de Custo.
+    const filialList = Array.isArray(filial) ? filial.filter(Boolean) : (filial ? [filial] : []);
     const g = allowed.has(groupBy) ? groupBy : 'diretoria';
     const d = allowed.has(drillBy) ? drillBy : 'none';
     // Operação e Centro de Custo são seleção múltipla (lista vazia = "Todas");
@@ -483,15 +543,21 @@ const Store = {
       .filter(r => r.referencia && (!anoList.length || anoList.includes(Number(r.referencia.slice(0, 4)))))
       .filter(r => r.referencia && (!mesList.length || mesList.includes(r.referencia.slice(5, 7))));
     const uniqSorted = (list, field) => [...new Set(list.map(r => r[field]).filter(Boolean))].sort();
-    const semResp = (r) => (!gerente || r.gerente === gerente) && (!operacaoList.length || operacaoList.includes(r.operacao)) && (!centroCustoList.length || centroCustoList.includes(r.desc_centro_custo));
-    const semGerente = (r) => (!responsavel || r.responsavel_pcp === responsavel) && (!operacaoList.length || operacaoList.includes(r.operacao)) && (!centroCustoList.length || centroCustoList.includes(r.desc_centro_custo));
-    const semOperacao = (r) => (!responsavel || r.responsavel_pcp === responsavel) && (!gerente || r.gerente === gerente) && (!centroCustoList.length || centroCustoList.includes(r.desc_centro_custo));
-    const semCentroCusto = (r) => (!responsavel || r.responsavel_pcp === responsavel) && (!gerente || r.gerente === gerente) && (!operacaoList.length || operacaoList.includes(r.operacao));
+    // Cada combo oferece os valores compatíveis com os OUTROS filtros.
+    const passa = {
+      responsavel: (r) => !responsavel || r.responsavel_pcp === responsavel,
+      gerente: (r) => !gerente || r.gerente === gerente,
+      operacao: (r) => !operacaoList.length || operacaoList.includes(r.operacao),
+      centroCusto: (r) => !centroCustoList.length || centroCustoList.includes(r.desc_centro_custo),
+      filial: (r) => !filialList.length || filialList.includes(r.site),
+    };
+    const semFiltro = (ignorar) => (r) => Object.entries(passa).every(([k, f]) => k === ignorar || f(r));
     const filterOptions = {
-      responsaveis: uniqSorted(allRows.filter(semResp), 'responsavel_pcp'),
-      gerentes: uniqSorted(allRows.filter(semGerente), 'gerente'),
-      operacoes: uniqSorted(allRows.filter(semOperacao), 'operacao'),
-      centrosCusto: uniqSorted(allRows.filter(semCentroCusto), 'desc_centro_custo'),
+      responsaveis: uniqSorted(allRows.filter(semFiltro('responsavel')), 'responsavel_pcp'),
+      gerentes: uniqSorted(allRows.filter(semFiltro('gerente')), 'gerente'),
+      operacoes: uniqSorted(allRows.filter(semFiltro('operacao')), 'operacao'),
+      centrosCusto: uniqSorted(allRows.filter(semFiltro('centroCusto')), 'desc_centro_custo'),
+      filiais: uniqSorted(allRows.filter(semFiltro('filial')), 'site'),
     };
 
     let rows = allRows;
@@ -499,6 +565,7 @@ const Store = {
     if (gerente) rows = rows.filter(r => r.gerente === gerente);
     if (operacaoList.length) rows = rows.filter(r => operacaoList.includes(r.operacao));
     if (centroCustoList.length) rows = rows.filter(r => centroCustoList.includes(r.desc_centro_custo));
+    if (filialList.length) rows = rows.filter(r => filialList.includes(r.site));
 
     // médias ponderadas por HC Dimensionado (uma linha com HC pequeno pesa menos
     // no indicador do que uma operação grande)
@@ -569,8 +636,10 @@ const Store = {
     }
     const porMes = [...byMes.entries()].map(([mes, list]) => {
       let volume = 0, volumeXTma = 0, hc = 0, hcAtivo = 0, receita = 0, fte = 0;
-      // Receita do mês aberta por filial (site), para o gráfico de distribuição.
+      // Receita e FTE Financeiro do mês abertos por filial (site), para os
+      // gráficos de distribuição por filial.
       const receitaFilial = {};
+      const fteFilial = {};
       for (const r of list) {
         const vol = r._volume_revisado || 0;
         volume += vol;
@@ -583,9 +652,10 @@ const Store = {
         fte += r.fte_financeiro || 0;
         const fil = r.site ?? '(sem filial)';
         receitaFilial[fil] = (receitaFilial[fil] || 0) + (r.receita_bruta || 0);
+        fteFilial[fil] = (fteFilial[fil] || 0) + (r.fte_financeiro || 0);
       }
       return {
-        mes, hc, hcAtivo, volume, receita, receitaFilial, fte, tma: volume > 0 ? volumeXTma / volume : 0,
+        mes, hc, hcAtivo, volume, receita, receitaFilial, fte, fteFilial, tma: volume > 0 ? volumeXTma / volume : 0,
         // Mês real quando todas as linhas do mês vêm do realizado (não projetadas).
         real: list.every(r => r._tipo_linha === 'REAL'),
         rob: fte > 0 ? receita / fte : 0,

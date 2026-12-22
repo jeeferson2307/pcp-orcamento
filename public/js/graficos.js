@@ -236,50 +236,73 @@ function pgDefinicoes(data) {
     options: optHc,
   };
 
-  // Receita por filial: colunas empilhadas, uma cor por filial (maiores
-  // embaixo); o topo da coluna é a Receita Bruta do mês.
-  const totFilial = new Map();
-  for (const m of porMes) for (const [f, v] of Object.entries(m.receitaFilial || {})) totFilial.set(f, (totFilial.get(f) || 0) + v);
-  const filiais = [...totFilial.entries()].filter(([, v]) => v !== 0).sort((a, b) => b[1] - a[1]).map(([f]) => f);
-  const receitaMes = porMes.map(m => m.receita || 0);
-  const somaReceita = soma(receitaMes);
-  const corFilial = i => pgCor((i % 8) + 1);
-  const optFil = pgOpcoesBase({
-    format: 'currency', porMes, principal: receitaMes, beginAtZero: true,
-    extraTooltip: i => [`Receita Bruta do mês: ${Fmt.display(receitaMes[i], 'currency')}`],
-  });
-  optFil.scales.x.stacked = true;
-  optFil.scales.y.stacked = true;
-  optFil.plugins.tooltip.callbacks.label = ctx =>
-    `${ctx.dataset.label}: ${Fmt.display(ctx.parsed.y, 'currency')} (${pct(ctx.parsed.y, receitaMes[ctx.dataIndex])})`;
-  // Rótulo só nas fatias com pelo menos 8% do mês, para não embolar.
-  const rotuloFatia = {
-    anchor: 'center', align: 'center', color: corDentro, font: { size: 10, weight: 600 },
-    formatter: (v, ctx) => (v > 0 && receitaMes[ctx.dataIndex] && v / receitaMes[ctx.dataIndex] >= 0.08) ? formatAxisValue(v, 'currency') : '',
-  };
-  const graficoFilial = {
-    id: 'receita_filial', titulo: 'Receita por filial', tipo: 'bar',
+  // Gráficos por filial (Receita e FTE Financeiro): colunas empilhadas, uma
+  // cor por filial (maiores embaixo); o topo da coluna é o total do mês.
+  // A cor de cada filial é a mesma nos dois gráficos (ordem pela receita).
+  const totReceitaFilial = new Map();
+  for (const m of porMes) for (const [f, v] of Object.entries(m.receitaFilial || {})) totReceitaFilial.set(f, (totReceitaFilial.get(f) || 0) + v);
+  const ordemCor = [...totReceitaFilial.entries()].sort((a, b) => b[1] - a[1]).map(([f]) => f);
+  const corFilial = f => { const i = ordemCor.indexOf(f); return pgCor(((i < 0 ? ordemCor.length : i) % 8) + 1); };
+
+  function porFilial({ id, titulo, descricao, campoFilial, totalMes, format, rotuloTotal }) {
+    const tot = new Map();
+    for (const m of porMes) for (const [f, v] of Object.entries(m[campoFilial] || {})) tot.set(f, (tot.get(f) || 0) + v);
+    const filiais = [...tot.entries()].filter(([, v]) => v !== 0).sort((a, b) => b[1] - a[1]).map(([f]) => f);
+    if (!filiais.length) return null;
+    const somaTot = soma(totalMes);
+    const opt = pgOpcoesBase({
+      format, porMes, principal: totalMes, beginAtZero: true,
+      extraTooltip: i => [`${rotuloTotal} do mês: ${Fmt.display(totalMes[i], format)}`],
+    });
+    opt.scales.x.stacked = true;
+    opt.scales.y.stacked = true;
+    opt.plugins.tooltip.callbacks.label = ctx =>
+      `${ctx.dataset.label}: ${Fmt.display(ctx.parsed.y, format)} (${pct(ctx.parsed.y, totalMes[ctx.dataIndex])})`;
+    // Rótulo só nas fatias com pelo menos 8% do mês, para não embolar.
+    const rotuloFatia = {
+      anchor: 'center', align: 'center', color: corDentro, font: { size: 10, weight: 600 },
+      formatter: (v, ctx) => (v > 0 && totalMes[ctx.dataIndex] && v / totalMes[ctx.dataIndex] >= 0.08) ? formatAxisValue(v, format) : '',
+    };
+    // Resumo: total do período (soma, para moeda) ou média mensal (headcount).
+    const aditivo = format === 'currency';
+    const n = porMes.length || 1;
+    return {
+      id, titulo, descricao, tipo: 'bar',
+      series: filiais.map(f => ({ rotulo: f, cor: corFilial(f) })),
+      resumo: porMes.length ? [
+        aditivo
+          ? { rotulo: 'Total do período', valor: Fmt.display(somaTot, format), sub: `${filiais.length} ${filiais.length === 1 ? 'filial' : 'filiais'}` }
+          : { rotulo: 'Média/mês', valor: Fmt.display(somaTot / n, format), sub: `${filiais.length} ${filiais.length === 1 ? 'filial' : 'filiais'}` },
+        ...filiais.slice(0, 4).map(f => ({ rotulo: f, valor: pct(tot.get(f), somaTot),
+          sub: aditivo ? formatAxisValue(tot.get(f), format) : `${Fmt.display(tot.get(f) / n, format)}/mês` })),
+      ] : [],
+      data: { labels, datasets: filiais.map((f, k) => {
+        const valores = porMes.map(m => (m[campoFilial] || {})[f] || 0);
+        const ultimo = k === filiais.length - 1;
+        return {
+          label: f, data: valores, stack: id,
+          backgroundColor: valores.map((_, i) => corPonto(corFilial(f), i)),
+          maxBarThickness: 76, categoryPercentage: 0.94, barPercentage: 0.96, // coluna larga: o valor cheio da fatia cabe dentro
+          borderRadius: ultimo ? { topLeft: 4, topRight: 4 } : 0,
+          datalabels: ultimo
+            ? { labels: { valor: rotuloFatia, total: { anchor: 'end', align: 'end', formatter: (v, ctx) => formatAxisValue(totalMes[ctx.dataIndex], format) } } }
+            : rotuloFatia,
+        };
+      }) },
+      options: opt,
+    };
+  }
+
+  const graficoFilial = porFilial({
+    id: 'receita_filial', titulo: 'Receita por filial', campoFilial: 'receitaFilial', format: 'currency', rotuloTotal: 'Receita Bruta',
     descricao: 'Receita Bruta de cada mês distribuída entre as filiais (já com a % de Distribuição de Volume/HC). O topo da coluna é a receita total do mês.',
-    series: filiais.map((f, i) => ({ rotulo: f, cor: corFilial(i) })),
-    resumo: porMes.length ? [
-      { rotulo: 'Total do período', valor: Fmt.display(somaReceita, 'currency'), sub: `${filiais.length} ${filiais.length === 1 ? 'filial' : 'filiais'}` },
-      ...filiais.slice(0, 4).map(f => ({ rotulo: f, valor: pct(totFilial.get(f), somaReceita), sub: formatAxisValue(totFilial.get(f), 'currency') })),
-    ] : [],
-    data: { labels, datasets: filiais.map((f, k) => {
-      const valores = porMes.map(m => (m.receitaFilial || {})[f] || 0);
-      const ultimo = k === filiais.length - 1;
-      return {
-        label: f, data: valores, stack: 'receita',
-        backgroundColor: valores.map((_, i) => corPonto(corFilial(k), i)),
-        maxBarThickness: 76, categoryPercentage: 0.94, barPercentage: 0.96, // coluna larga: o valor cheio da fatia cabe dentro
-        borderRadius: ultimo ? { topLeft: 4, topRight: 4 } : 0,
-        datalabels: ultimo
-          ? { labels: { valor: rotuloFatia, total: { anchor: 'end', align: 'end', formatter: (v, ctx) => formatAxisValue(receitaMes[ctx.dataIndex], 'currency') } } }
-          : rotuloFatia,
-      };
-    }) },
-    options: optFil,
-  };
+    totalMes: porMes.map(m => m.receita || 0),
+  });
+  const graficoHcFilial = porFilial({
+    id: 'fte_filial', titulo: 'HC por filial (FTE Financeiro)', campoFilial: 'fteFilial', format: 'integer', rotuloTotal: 'FTE Financeiro',
+    descricao: 'FTE Financeiro de cada mês distribuído entre as filiais (já com a % de Distribuição de HC). O topo da coluna é o FTE Financeiro total do mês.',
+    totalMes: fte,
+  });
 
   // TMA: média do período ponderada pelo volume (igual à série mensal).
   let volXTma = 0, vol = 0;
@@ -291,7 +314,8 @@ function pgDefinicoes(data) {
     linha({ titulo: 'TMA médio (seg)', descricao: 'Tempo médio de atendimento, ponderado pelo volume de cada operação.', campo: 'tma', cor: pgCor(3), format: 'decimal1',
       media: vol > 0 ? volXTma / vol : null, rotuloMedia: 'Média ponderada pelo volume', zero: true }),
     barras({ titulo: 'Receita Bruta', descricao: 'Receita bruta faturada no mês.', campo: 'receita', cor: pgCor(4), format: 'currency' }),
-    ...(filiais.length ? [graficoFilial] : []),
+    ...(graficoFilial ? [graficoFilial] : []),
+    ...(graficoHcFilial ? [graficoHcFilial] : []),
     linha({ titulo: 'Absenteísmo', descricao: 'Média ponderada pelo HC Dimensionado.', campo: 'absenteismo', cor: pgCor(5), format: 'percent', media: t.absenteismo, rotuloMedia: 'Média ponderada do período', zero: true }),
     linha({ titulo: 'Turnover', descricao: 'Média ponderada pelo HC Dimensionado.', campo: 'turnover', cor: pgCor(6), format: 'percent', media: t.turnover, rotuloMedia: 'Média ponderada do período', zero: true }),
     linha({ titulo: 'Férias', descricao: 'Média ponderada pelo HC Dimensionado.', campo: 'ferias', cor: pgCor(7), format: 'percent', media: t.ferias, rotuloMedia: 'Média ponderada do período', zero: true }),

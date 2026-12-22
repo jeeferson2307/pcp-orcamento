@@ -126,7 +126,7 @@ function kpiSparkline(vals, porMes) {
 // outra página e voltar. Atualizado a cada load() bem-sucedido.
 const dashboardFilterState = {
   groupBy: 'diretoria', drillBy: 'none', responsavel: '', gerente: '',
-  ano: [], mes: [], operacao: [], centroCusto: [], // seleção múltipla — vazio = "Todos" (default)
+  ano: [], mes: [], operacao: [], centroCusto: [], filial: [], // seleção múltipla — vazio = "Todos" (default)
 };
 
 async function renderDashboardPage(container, meta) {
@@ -142,17 +142,18 @@ async function renderDashboardPage(container, meta) {
         <span class="filtros-seta">${Icon('chevron-down', { size: 16 })}</span>
       </button>
       <div class="filtros-corpo" id="d-filtros-corpo" hidden>
-    <div class="filter-grid">
-      <label>Agrupar por <select id="d-group">${GROUP_OPTIONS_HTML}</select></label>
-      <label>Drill <select id="d-drill">${DRILL_OPTIONS_HTML}</select></label>
-      <label>Ano <span id="d-ano-slot"></span></label>
-      <label>Mês <span id="d-mes-slot"></span></label>
+    <div class="filter-grid filtros-linha">
+      <label><span class="filtro-rot">Agrupar por</span><select id="d-group">${GROUP_OPTIONS_HTML}</select></label>
+      <label><span class="filtro-rot">Drill</span><select id="d-drill">${DRILL_OPTIONS_HTML}</select></label>
     </div>
-    <div class="filter-grid">
-      <label>Responsável PCP <select id="d-resp"><option value="">Todos</option>${(meta.responsaveis||[]).map(r=>`<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('')}</select></label>
-      <label>Gerente <select id="d-gerente"><option value="">Todos</option>${(meta.gerentes||[]).map(r=>`<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('')}</select></label>
-      <label>Operação <span id="d-operacao-slot"></span></label>
-      <label>Descrição Centro de Custo <span id="d-cc-slot"></span></label>
+    <div class="filter-grid filtros-linha">
+      <label><span class="filtro-rot">Ano</span><span id="d-ano-slot"></span></label>
+      <label><span class="filtro-rot">Mês</span><span id="d-mes-slot"></span></label>
+      <label><span class="filtro-rot">Responsável PCP</span><select id="d-resp"><option value="">Todos</option>${(meta.responsaveis||[]).map(r=>`<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('')}</select></label>
+      <label><span class="filtro-rot">Gerente</span><select id="d-gerente"><option value="">Todos</option>${(meta.gerentes||[]).map(r=>`<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('')}</select></label>
+      <label><span class="filtro-rot" title="Descrição Centro de Custo">Descrição Centro de Custo</span><span id="d-cc-slot"></span></label>
+      <label><span class="filtro-rot">Filial</span><span id="d-filial-slot"></span></label>
+      <label><span class="filtro-rot">Operação</span><span id="d-operacao-slot"></span></label>
     </div>
         <div class="filtros-acoes"><button type="button" id="d-limpar">${Icon('x', { size: 14 })} Limpar filtros</button></div>
       </div>
@@ -212,6 +213,11 @@ async function renderDashboardPage(container, meta) {
     onChange: () => { if (!syncingFilters) load(); },
   });
   ccMulti.setValues(fs.centroCusto);
+  const filialMulti = createMultiCombobox(document.getElementById('d-filial-slot'), {
+    options: meta.filiais || [], allLabel: 'Todas',
+    onChange: () => { if (!syncingFilters) load(); },
+  });
+  filialMulti.setValues(fs.filial || []);
 
   async function load() {
     const groupBy = document.getElementById('d-group').value;
@@ -222,12 +228,13 @@ async function renderDashboardPage(container, meta) {
     const mesList = mesMulti.getValues();
     const operacaoList = opMulti.getValues();
     const centroCustoList = ccMulti.getValues();
-    Object.assign(fs, { groupBy, drillBy, responsavel, gerente, ano: anoList, mes: mesList, operacao: operacaoList, centroCusto: centroCustoList });
+    const filialList = filialMulti.getValues();
+    Object.assign(fs, { groupBy, drillBy, responsavel, gerente, ano: anoList, mes: mesList, operacao: operacaoList, centroCusto: centroCustoList, filial: filialList });
     const anoParam = encodeURIComponent(anoList.join(','));
     const mesParam = encodeURIComponent(mesList.join(','));
     const opParam = encodeURIComponent(operacaoList.join(','));
     const ccParam = encodeURIComponent(centroCustoList.join(','));
-    data = await Api.get(`/api/dashboard?ano=${anoParam}&mes=${mesParam}&groupBy=${groupBy}&drillBy=${drillBy}&responsavel=${encodeURIComponent(responsavel)}&gerente=${encodeURIComponent(gerente)}&operacao=${opParam}&centroCusto=${ccParam}`);
+    data = await Api.get(`/api/dashboard?ano=${anoParam}&mes=${mesParam}&groupBy=${groupBy}&drillBy=${drillBy}&responsavel=${encodeURIComponent(responsavel)}&gerente=${encodeURIComponent(gerente)}&operacao=${opParam}&centroCusto=${ccParam}&filial=${encodeURIComponent(filialList.join(','))}`);
     expanded.clear();
     if (data.drillBy !== 'none') data.grupos.forEach(g => expanded.add(g.chave)); // drill inicia sempre aberto
     drawKpis();
@@ -241,13 +248,14 @@ async function renderDashboardPage(container, meta) {
     // Store.getDashboard). Ano/Mês em si não são recalculados: são sempre
     // o intervalo cheio (todo ano cadastrado, os 12 meses do calendário).
     syncingFilters = true;
-    const fo = data.filterOptions || { responsaveis: [], gerentes: [], operacoes: [], centrosCusto: [] };
+    const fo = data.filterOptions || { responsaveis: [], gerentes: [], operacoes: [], centrosCusto: [], filiais: [] };
     const respReset = repopulateFilterSelect(document.getElementById('d-resp'), fo.responsaveis, 'Todos');
     const gerReset = repopulateFilterSelect(document.getElementById('d-gerente'), fo.gerentes, 'Todos');
     const opReset = opMulti.setOptions(fo.operacoes);
     const ccReset = ccMulti.setOptions(fo.centrosCusto);
+    const filialReset = filialMulti.setOptions(fo.filiais || []);
     syncingFilters = false;
-    if (respReset || gerReset || opReset || ccReset) await load();
+    if (respReset || gerReset || opReset || ccReset || filialReset) await load();
   }
 
   function drawKpis() {
@@ -371,6 +379,7 @@ async function renderDashboardPage(container, meta) {
     if (fs.gerente) ativos.push(`Gerente: ${fs.gerente}`);
     lista('Operação', fs.operacao);
     lista('Centro de custo', fs.centroCusto);
+    lista('Filial', fs.filial || []);
     const qtd = document.getElementById('d-filtros-qtd');
     qtd.textContent = ativos.length ? `${ativos.length} ativo${ativos.length > 1 ? 's' : ''}` : 'nenhum ativo';
     qtd.classList.toggle('tem', ativos.length > 0);
@@ -383,7 +392,7 @@ async function renderDashboardPage(container, meta) {
     syncingFilters = true;
     document.getElementById('d-resp').value = '';
     document.getElementById('d-gerente').value = '';
-    anoMulti.setValues([]); mesMulti.setValues([]); opMulti.setValues([]); ccMulti.setValues([]);
+    anoMulti.setValues([]); mesMulti.setValues([]); opMulti.setValues([]); ccMulti.setValues([]); filialMulti.setValues([]);
     syncingFilters = false;
     load();
   };
@@ -820,6 +829,11 @@ function renderGlossarioPage(container) {
         <p>Além das Reposições por Turnover (seção 5), você pode cadastrar <strong>Contratações
         Adicionais</strong> em Cadastro Premissas Adicionais — headcount extra que você já sabe que vai
         contratar, independente do turnover.</p>
+        <p>O cadastro é por <strong>turma de treinamento</strong>: data de início, duração (dias corridos ou
+        dias úteis), dias úteis por semana (5 = seg a sex, 6 = seg a sáb) e quantidade de agentes. Em cada mês
+        do treinamento a turma soma <code>agentes × dias úteis do treinamento no mês ÷ dias úteis do mês</code>
+        (feriados nacionais não contam). Ex.: 30 agentes a partir de 01/06/2026 por 45 dias corridos, 5 dias por
+        semana → junho 30 (mês inteiro) e julho 14,3 (11 de 23 dias úteis).</p>
         <p><code>Total de Contratações = arredondar para cima((Reposições + Contratações Adicionais) / (1 − Evasão))</code></p>
         <p>O arredondamento para cima é aplicado <strong>uma única vez</strong>, sobre o resultado final
         (ex.: HC 4 × TO 5% = 0,2 reposição; 0,2 ÷ (1 − 20%) = 0,25 → 1 contratação).</p>

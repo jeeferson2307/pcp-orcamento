@@ -27,6 +27,10 @@ const Api = {
       } else if (path === '/api/ciclo-projecao') {
         if (method === 'GET') result = { ciclo: Store.getCicloProjecao() };
         else if (method === 'PUT') result = Store.setCicloProjecao(body);
+      } else if (path === '/api/turmas-adicionais') {
+        if (method === 'GET') result = Store.getTurmasAdicionais();
+        else if (method === 'PUT') result = Store.salvarTurmaAdicional(body);
+        else if (method === 'DELETE') result = Store.excluirTurmaAdicional(body.id);
       } else if (path === '/api/base-distribuicao') {
         result = Store.getBaseDistribuicao(q.ano);
       } else if (path === '/api/projecao-sem-ajuste') {
@@ -75,7 +79,8 @@ const Api = {
         const mesList = q.mes ? q.mes.split(',').filter(Boolean) : [];
         const operacaoList = q.operacao ? q.operacao.split(',').filter(Boolean) : [];
         const centroCustoList = q.centroCusto ? q.centroCusto.split(',').filter(Boolean) : [];
-        result = Store.getDashboard({ ano: anoList, mes: mesList, groupBy: q.groupBy, drillBy: q.drillBy, responsavel: q.responsavel, gerente: q.gerente, operacao: operacaoList, centroCusto: centroCustoList });
+        const filialList = q.filial ? q.filial.split(',').filter(Boolean) : [];
+        result = Store.getDashboard({ ano: anoList, mes: mesList, groupBy: q.groupBy, drillBy: q.drillBy, responsavel: q.responsavel, gerente: q.gerente, operacao: operacaoList, centroCusto: centroCustoList, filial: filialList });
       } else if (path === '/api/contexto') {
         // Quem mexeu / quem pediu / por que - carimbado em toda alteracao
         // a partir daqui, ate o usuario trocar o contexto.

@@ -140,6 +140,7 @@ const FORMATO_CAMPOS_FLAT = {
   tb_unitarios: { unitario_g3: 'currency', abandono: 'percent', shortcalls: 'percent', tipo_faturamento: 'texto' },
   tb_parametros: { valor: 'number' },
   tb_parametros_calculados: { formula: 'formula', ordem: 'number', sistema: 'number' },
+  tb_turmas_adicionais: { dias: 'number', escala: 'number', agentes: 'number' },
 };
 
 const ROTULO_CAMPOS = {
@@ -160,6 +161,7 @@ const ROTULO_TABELAS = {
   d_filiais: 'Filiais / Unidades',
   tb_parametros: 'Parâmetros',
   tb_parametros_calculados: 'Parâmetros calculados',
+  tb_turmas_adicionais: 'Contratações Adicionais (turmas)',
 };
 
 const Versionamento = (() => {

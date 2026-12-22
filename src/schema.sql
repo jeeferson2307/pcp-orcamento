@@ -126,6 +126,17 @@ CREATE TABLE IF NOT EXISTS tb_contratacoes_adicionais (
   PRIMARY KEY (referencia, tipo_dimens, nom_operacao, unidade)
 );
 
+-- Contratações Adicionais por turma de treinamento (Cadastros › Adicionais).
+-- O motor rateia os agentes de cada turma pelos meses do período, na
+-- proporção dos dias úteis do mês que o treinamento ocupa (Turmas, em
+-- calendario.js). Sem NOT NULL fora da chave: a restauração de versão recria
+-- a linha campo a campo.
+CREATE TABLE IF NOT EXISTS tb_turmas_adicionais (
+  id TEXT PRIMARY KEY, nom_operacao TEXT, unidade TEXT,
+  data_inicio TEXT, dias INTEGER, contagem TEXT, escala INTEGER,
+  agentes REAL, observacao TEXT
+);
+
 -- Sem coluna tipo_dimens (a fonte não possui essa coluna)
 CREATE TABLE IF NOT EXISTS tb_distribuicao_volume (
   referencia TEXT NOT NULL, nom_operacao TEXT NOT NULL,

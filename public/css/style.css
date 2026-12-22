@@ -1158,3 +1158,82 @@ a.pc-ref-link:hover { text-decoration: underline; }
 .ps-ciclo-tag { color: var(--text-faint); }
 .ps-ciclo-auto { min-height: 30px; padding: 2px 10px; font-size: 12px; }
 .ps-ciclo-auto[hidden] { display: none; }
+
+/* ---------- Contratações Adicionais por turma (Cadastros › Adicionais) ---------- */
+.pt { --pt: #EA580C; padding: var(--sp-4) var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-3); border-top: 3px solid var(--pt); }
+.pt[hidden] { display: none; }
+.pt-cab { display: flex; align-items: center; gap: var(--sp-4); flex-wrap: wrap; }
+.pt-cab-txt { flex: 1 1 320px; min-width: 0; }
+.pt-cab h3 { margin: 0 0 2px; font-size: 15px; }
+.pt-cab p { margin: 0; color: var(--text-muted); }
+.pt-conta { color: var(--text-muted); white-space: nowrap; }
+.pt .empty-state { padding: var(--sp-5); border: 1px dashed var(--border-strong); border-radius: var(--radius-md); }
+.pt-lista-wrap { max-height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.pt-lista { width: 100%; border-collapse: collapse; font-size: 13px; }
+.pt-lista th { position: sticky; top: 0; z-index: 1; background: var(--surface-alt); text-align: left; font-weight: 600; font-size: 12px; color: var(--text-muted); padding: var(--sp-2) var(--sp-3); white-space: nowrap; }
+.pt-lista td { padding: var(--sp-2) var(--sp-3); border-top: 1px solid var(--border); vertical-align: middle; white-space: nowrap; }
+.pt-lista tbody tr:hover { background: color-mix(in srgb, var(--pt) 5%, transparent); }
+.pt-lista .num { text-align: right; font-variant-numeric: tabular-nums; }
+.pt-op { max-width: 220px; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.pt-data { font-variant-numeric: tabular-nums; }
+.pt-obs { max-width: 170px; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); }
+.pt-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.pt-chip { display: inline-flex; gap: 4px; align-items: baseline; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--pt) 10%, transparent); color: var(--text); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pt-chip b { font-weight: 700; }
+.pt-acoes { text-align: right; position: sticky; right: 0; background: var(--surface); box-shadow: -8px 0 8px -8px rgba(0,0,0,.18); }
+.pt-lista tbody tr:hover .pt-acoes { background: color-mix(in srgb, var(--pt) 5%, var(--surface)); }
+.pt-lista th:last-child { position: sticky; right: 0; z-index: 2; }
+.pt-acoes .icon-btn { margin-left: 2px; }
+.pt-oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.pt-form { display: flex; flex-direction: column; gap: var(--sp-4); }
+.pt-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4) var(--sp-5); }
+.pt-form-grid .field-label { margin-bottom: 0; }
+.pt-span2 { grid-column: 1 / -1; }
+.pt-opc { color: var(--text-faint); font-weight: 400; }
+.pt-duracao { display: flex; gap: var(--sp-2); align-items: stretch; margin-top: var(--sp-2); }
+.pt-duracao .field-input { margin-top: 0; width: 96px; flex: none; }
+.pt-seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--input-border); border-radius: var(--radius-sm); overflow: hidden; margin-top: var(--sp-2); background: var(--surface); }
+.pt-duracao .pt-seg { margin-top: 0; }
+.pt-seg label { position: relative; display: flex; cursor: pointer; }
+.pt-seg label + label { border-left: 1px solid var(--input-border); }
+.pt-seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.pt-seg span { padding: 8px 12px; font-size: 13px; color: var(--text); white-space: nowrap; display: flex; align-items: center; }
+.pt-seg input:checked + span { background: var(--accent); color: #fff; font-weight: 600; }
+.pt-seg input:focus-visible + span { outline: 2px solid var(--pt, #EA580C); outline-offset: -2px; }
+.pt-previa { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--sp-3) var(--sp-4); background: var(--surface-alt); }
+.pt-previa-cab { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-3); flex-wrap: wrap; margin-bottom: var(--sp-2); }
+.pt-previa-vazia, .pt-previa-nota { margin: 0; color: var(--text-muted); }
+.pt-previa-nota { margin-top: var(--sp-2); }
+.pt-previa-tab { width: 100%; border-collapse: collapse; font-size: 13px; background: var(--surface); border-radius: var(--radius-sm); }
+.pt-previa-tab th { text-align: left; font-weight: 600; font-size: 12px; color: var(--text-muted); padding: 6px 10px; border-bottom: 1px solid var(--border); }
+.pt-previa-tab td { padding: 6px 10px; border-bottom: 1px solid var(--border); }
+.pt-previa-tab tr:last-child td { border-bottom: 0; }
+.pt-previa-tab .num { text-align: right; font-variant-numeric: tabular-nums; }
+.pt-form-acoes { display: flex; justify-content: flex-end; align-items: center; gap: var(--sp-2); }
+.pt-erro { margin-right: auto; color: var(--danger); }
+@media (max-width: 640px) { .pt-form-grid { grid-template-columns: 1fr; } }
+
+/* Distribuição: título que separa as linhas de entrada dos números calculados. */
+.ps-grid tr.ps-res-cab > td { background: var(--surface-alt); border-top: 2px solid var(--border-strong); padding: 6px var(--sp-3) 4px; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--text-muted); text-align: left; }
+.ps-grid tr.ps-res-cab > td span { font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--text-faint); }
+.ps-grid tr.ps-res-cab svg { vertical-align: -2px; }
+
+/* Filtros do Painel Gerencial: 1ª linha = Agrupar por/Drill; 2ª = filtros.
+   As duas linhas usam a mesma grade de 7 colunas, então toda combo tem a
+   mesma largura; altura, fonte e seta iguais para <select> e multi-combo. */
+.filtros-corpo .filtros-linha { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--sp-3); }
+.filtros-corpo .filtros-linha + .filtros-linha { margin-top: var(--sp-3); }
+.filtros-corpo .filtros-linha .filtro-rot { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.filtros-corpo .filtros-linha select,
+.filtros-corpo .filtros-linha .multi-combo-btn {
+  height: 36px; min-height: 36px; box-sizing: border-box; width: 100%;
+  padding: 0 30px 0 var(--sp-3); font-size: 13px; line-height: 34px;
+  -webkit-appearance: none; appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%235C6478' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 10px center; background-size: 14px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.filtros-corpo .filtros-linha .combo { display: block; min-width: 0; }
+@media (max-width: 1280px) { .filtros-corpo .filtros-linha { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 720px) { .filtros-corpo .filtros-linha { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

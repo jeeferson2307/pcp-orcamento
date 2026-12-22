@@ -94,6 +94,40 @@ const Engine = (() => {
     // Fórmulas do motor (Configurações › Parâmetros calculados): cria a tabela
     // com as regras padrão na primeira abertura; nada já gravado é alterado.
     Formulas.garantirTabela();
+    migrarContratacoesParaTurmas();
+  }
+
+  // Contratações Adicionais deixaram de ser digitadas mês a mês e passaram a
+  // ser cadastradas por turma (tb_turmas_adicionais). Roda uma única vez:
+  // cada valor mensal vira uma turma do mês inteiro (1º ao último dia, dias
+  // corridos), que o rateio devolve exatamente igual. Vale a mesma linha que
+  // o motor lia antes: a última por mês x operação x filial.
+  function migrarContratacoesParaTurmas() {
+    const DB = window.DB;
+    DB.exec(`CREATE TABLE IF NOT EXISTS tb_config (chave TEXT PRIMARY KEY, texto TEXT)`);
+    if (DB.prepare(`SELECT 1 AS x FROM tb_config WHERE chave = 'migracao_turmas_adicionais'`).get()) return;
+    const efetivo = new Map();
+    for (const r of DB.prepare('SELECT * FROM tb_contratacoes_adicionais ORDER BY rowid').all()) {
+      efetivo.set(`${r.referencia}|${r.nom_operacao}|${r.unidade}`, r);
+    }
+    const escalas = new Map(DB.prepare('SELECT operacao, filial, tipo_escala FROM cadastro_operacoes').all()
+      .map(r => [`${r.operacao}|${r.filial}`, r.tipo_escala === '5x2' ? 5 : 6]));
+    const linhas = [...efetivo.values()].filter(r => r.valor != null && r.valor !== 0 && /^\d{4}-\d{2}-01/.test(r.referencia || ''));
+    const tx = DB.transaction(() => {
+      const ins = DB.prepare(`INSERT INTO tb_turmas_adicionais
+        (id, nom_operacao, unidade, data_inicio, dias, contagem, escala, agentes, observacao) VALUES (?,?,?,?,?,?,?,?,?)`);
+      linhas.forEach((r, i) => {
+        const ano = Number(r.referencia.slice(0, 4));
+        const mes = Number(r.referencia.slice(5, 7));
+        const diasMes = new Date(Date.UTC(ano, mes, 0)).getUTCDate();
+        ins.run(`mig-${i + 1}`, r.nom_operacao, r.unidade, r.referencia.slice(0, 10), diasMes, 'corridos',
+          escalas.get(`${r.nom_operacao}|${r.unidade}`) || 6, r.valor, 'Lançamento mensal migrado do cadastro anterior');
+      });
+      DB.exec('DELETE FROM tb_contratacoes_adicionais');
+      DB.prepare('INSERT OR REPLACE INTO tb_config (chave, texto) VALUES (?, ?)')
+        .run('migracao_turmas_adicionais', JSON.stringify({ em: new Date().toISOString(), turmas: linhas.length }));
+    });
+    tx();
   }
 
   // Centro de custo deixou de ser um punhado de colunas copiadas dentro de

@@ -157,7 +157,7 @@ function psAbaWide(def) {
     subtotal: def.subtotal || null,
     resultado: def.resultado || null,
     note: (def.note || '')
-      + (def.resultado ? ` A linha "${def.resultado.label}" mostra o total da operação no mês × o % da filial e se atualiza enquanto você digita.` : ''),
+      + (def.resultado ? ` Abaixo do Total, o bloco "${def.resultado.label}" (calculado) mostra o total da operação no mês × o % de cada filial e se atualiza enquanto você digita.` : ''),
     async load(ctx) {
       const raw = await Api.get(`/api/raw/${def.table}`);
       // Base da linha resultante: total da operação por mês, uma parcela por
@@ -414,6 +414,197 @@ function psAbaUnitarios() {
   };
 }
 
+// Contratações Adicionais por turma de treinamento: as turmas são
+// cadastradas no painel acima da grade, e a grade mostra o rateio mensal
+// feito pelo motor (Turmas.distribuir, em calendario.js) — só leitura.
+function psDataBR(iso) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : '';
+}
+function psFmtAgentes(v) {
+  return psFormat(v, { format: 'number', decimals: 1 });
+}
+
+function psAbaTurmas() {
+  const spec = { format: 'number', decimals: 1 };
+  return {
+    key: 'tb_turmas_adicionais',
+    label: 'Contratações Adicionais',
+    spec,
+    subLabel: 'Filial',
+    agg: 'sum',
+    turmas: true,
+    note: 'A grade é o resultado das turmas (só leitura): em cada mês, agentes × dias úteis do treinamento no mês ÷ dias úteis do mês. Passe o mouse numa célula para ver a conta.',
+    async load(ctx) {
+      const turmas = await Api.get('/api/turmas-adicionais');
+      const porCelula = new Map();
+      for (const t of turmas) {
+        for (const m of Turmas.distribuir(t).meses) {
+          const k = `${t.nom_operacao}|${t.unidade}|${m.mes}`;
+          if (!porCelula.has(k)) porCelula.set(k, []);
+          porCelula.get(k).push({ t, m });
+        }
+      }
+      const rows = psParesOperacaoFilial(ctx.meta).map(p => {
+        const cells = {};
+        for (const mes of ctx.months) {
+          const itens = porCelula.get(`${p.op}|${p.sub}|${mes}`) || [];
+          cells[mes] = {
+            v: itens.length ? itens.reduce((s, x) => s + x.m.valor, 0) : null,
+            editable: false,
+            calc: itens.length > 0,
+            title: itens.map(({ t, m }) => `Turma de ${psDataBR(t.data_inicio)}: ${psFmtAgentes(t.agentes)} agentes × ${m.dias}/${m.diasMes} dias úteis = ${psFmtAgentes(m.valor)}`).join('\n'),
+          };
+        }
+        return { id: `${p.op}|${p.sub}`, op: p.op, sub: p.sub, cells };
+      });
+      return { columns: psColunasMeses(ctx), rows, turmas };
+    },
+    async save() {},
+  };
+}
+
+// Formulário de turma (nova, edição ou cópia). `cfg.opFixa`: tela da
+// operação (a operação não muda). Chama aoSalvar() depois de gravar.
+async function psFormTurma(meta, turma, cfg, aoSalvar) {
+  const novo = !turma || !turma.id;
+  const ops = Object.keys(meta.filiaisPorOperacao || {}).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  if (!ops.length) { toast('Cadastre a operação em Cadastro Operações primeiro.', true); return; }
+  const escalaCadastro = new Map((await Api.get('/api/flat/cadastro_operacoes'))
+    .map(r => [`${r.operacao}|${r.filial}`, r.tipo_escala === '6x1' ? 6 : r.tipo_escala === '5x2' ? 5 : null]));
+  const t0 = {
+    nom_operacao: cfg.opFixa || (turma && turma.nom_operacao) || ops[0],
+    unidade: (turma && turma.unidade) || cfg.filial || '',
+    data_inicio: (turma && turma.data_inicio) || '',
+    dias: turma && turma.dias != null ? turma.dias : '',
+    contagem: (turma && turma.contagem) || 'corridos',
+    escala: turma && turma.escala ? Number(turma.escala) : null,
+    agentes: turma && turma.agentes != null ? turma.agentes : '',
+    observacao: (turma && turma.observacao) || '',
+  };
+  const titulo = novo ? (turma ? 'Copiar turma de treinamento' : 'Nova turma de treinamento') : 'Editar turma de treinamento';
+  openModal(titulo, (body, close) => {
+    body.innerHTML = `
+      <form class="pt-form" id="pt-form" novalidate>
+        <div class="pt-form-grid">
+          <label class="field-label">Operação
+            <select class="field-input" id="pt-op" ${cfg.opFixa ? 'disabled' : ''}>${ops.map(o => `<option ${o === t0.nom_operacao ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')}</select>
+          </label>
+          <label class="field-label">Filial
+            <select class="field-input" id="pt-filial"></select>
+          </label>
+          <label class="field-label">Início do treinamento
+            <input class="field-input" type="date" id="pt-inicio" value="${escapeHtml(t0.data_inicio)}">
+          </label>
+          <label class="field-label">Quantidade de agentes
+            <input class="field-input" type="number" id="pt-agentes" min="1" step="1" inputmode="numeric" value="${escapeHtml(String(t0.agentes))}">
+          </label>
+          <div class="field-label">Duração do treinamento
+            <div class="pt-duracao">
+              <input class="field-input" type="number" id="pt-dias" min="1" max="${Turmas.MAX_DIAS}" step="1" inputmode="numeric" aria-label="Dias de treinamento" value="${escapeHtml(String(t0.dias))}">
+              <div class="pt-seg" role="radiogroup" aria-label="Como contar os dias">
+                <label><input type="radio" name="pt-contagem" value="corridos" ${t0.contagem !== 'uteis' ? 'checked' : ''}><span>Dias corridos</span></label>
+                <label><input type="radio" name="pt-contagem" value="uteis" ${t0.contagem === 'uteis' ? 'checked' : ''}><span>Dias úteis</span></label>
+              </div>
+            </div>
+          </div>
+          <div class="field-label">Dias úteis por semana
+            <div class="pt-seg" role="radiogroup" aria-label="Dias úteis por semana">
+              <label><input type="radio" name="pt-escala" value="5"><span>5 dias · seg a sex</span></label>
+              <label><input type="radio" name="pt-escala" value="6"><span>6 dias · seg a sáb</span></label>
+            </div>
+          </div>
+          <label class="field-label pt-span2">Observação <span class="pt-opc">(opcional)</span>
+            <input class="field-input" id="pt-obs" maxlength="200" placeholder="ex.: turma de reforço para a campanha" value="${escapeHtml(t0.observacao)}">
+          </label>
+        </div>
+        <section class="pt-previa" id="pt-previa" aria-live="polite"></section>
+        <div class="pt-form-acoes">
+          <span class="pt-erro small" id="pt-erro" role="alert"></span>
+          <button type="button" id="pt-cancelar">Cancelar</button>
+          <button type="submit" class="primary">${Icon('save')} ${novo ? 'Adicionar turma' : 'Salvar turma'}</button>
+        </div>
+      </form>`;
+    applyIcons(body);
+    const q = (s) => body.querySelector(s);
+    const radio = (nome) => (body.querySelector(`input[name="${nome}"]:checked`) || {}).value;
+    let escalaTocada = !!t0.escala;
+
+    function desenharFiliais(preferida) {
+      const lista = meta.filiaisPorOperacao[q('#pt-op').value] || [];
+      const sel = lista.includes(preferida) ? preferida : lista[0];
+      q('#pt-filial').innerHTML = lista.map(f => `<option ${f === sel ? 'selected' : ''}>${escapeHtml(f)}</option>`).join('');
+    }
+    // Dias úteis por semana: o que a turma já tem; senão a escala da
+    // operação x filial no Cadastro Operações; senão 5.
+    function sugerirEscala() {
+      if (escalaTocada) return;
+      const e = escalaCadastro.get(`${q('#pt-op').value}|${q('#pt-filial').value}`) || 5;
+      body.querySelector(`input[name="pt-escala"][value="${e}"]`).checked = true;
+    }
+    function ler() {
+      const num = (el) => (el.value === '' ? '' : Number(String(el.value).replace(',', '.')));
+      return {
+        id: novo ? null : turma.id,
+        nom_operacao: q('#pt-op').value,
+        unidade: q('#pt-filial').value,
+        data_inicio: q('#pt-inicio').value,
+        dias: num(q('#pt-dias')),
+        contagem: radio('pt-contagem'),
+        escala: Number(radio('pt-escala')),
+        agentes: num(q('#pt-agentes')),
+        observacao: q('#pt-obs').value,
+      };
+    }
+    function previa() {
+      const r = ler();
+      const d = Turmas.distribuir({ ...r, agentes: r.agentes || 0 });
+      const box = q('#pt-previa');
+      if (!d.meses.length) {
+        box.innerHTML = '<p class="small pt-previa-vazia">Preencha o início e a duração para ver como a turma se distribui pelos meses.</p>';
+        return;
+      }
+      const temAgentes = r.agentes > 0;
+      box.innerHTML = `
+        <div class="pt-previa-cab"><strong>Distribuição por mês</strong>
+          <span class="small">Treinamento de ${psDataBR(d.inicio)} a ${psDataBR(d.fim)}</span></div>
+        <table class="pt-previa-tab">
+          <thead><tr><th scope="col">Mês</th><th scope="col" class="num">Dias úteis em treinamento</th><th scope="col" class="num">Dias úteis do mês</th><th scope="col" class="num">Proporção</th><th scope="col" class="num">Agentes no mês</th></tr></thead>
+          <tbody>${d.meses.map(m => `<tr><td>${escapeHtml(Fmt.mes(m.mes))}</td><td class="num">${m.dias}</td><td class="num">${m.diasMes}</td>
+            <td class="num">${psFormat(m.fracao, { format: 'percent', decimals: 1 })}%</td>
+            <td class="num"><strong>${temAgentes ? psFmtAgentes(m.valor) : '—'}</strong></td></tr>`).join('')}</tbody>
+        </table>
+        <p class="small pt-previa-nota">Feriados nacionais não contam como dia útil.${temAgentes ? '' : ' Informe a quantidade de agentes para ver os valores.'}</p>`;
+    }
+
+    desenharFiliais(t0.unidade);
+    if (t0.escala) body.querySelector(`input[name="pt-escala"][value="${t0.escala}"]`).checked = true;
+    sugerirEscala();
+    previa();
+    q('#pt-op').onchange = () => { desenharFiliais(q('#pt-filial').value); sugerirEscala(); previa(); };
+    q('#pt-filial').onchange = () => { sugerirEscala(); previa(); };
+    body.querySelectorAll('input[name="pt-escala"]').forEach(el => el.addEventListener('change', () => { escalaTocada = true; }));
+    q('#pt-form').addEventListener('input', previa);
+    q('#pt-form').addEventListener('change', previa);
+    q('#pt-cancelar').onclick = close;
+    q('#pt-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const r = ler();
+      const erro = !r.data_inicio ? 'Informe a data de início.'
+        : !(r.dias >= 1) ? 'Informe a duração do treinamento em dias.'
+        : !(r.agentes > 0) ? 'Informe a quantidade de agentes.' : '';
+      if (erro) { q('#pt-erro').textContent = erro; return; }
+      try {
+        await Api.put('/api/turmas-adicionais', r);
+        close();
+        toast(novo ? 'Turma adicionada.' : 'Turma atualizada.');
+        await aoSalvar();
+      } catch (err) { q('#pt-erro').textContent = err.message; }
+    };
+    setTimeout(() => (cfg.opFixa ? q('#pt-filial') : q('#pt-op')).focus(), 0);
+  }, { size: 'form' });
+}
+
 // ---------- definição das guias ----------
 
 const PS_DIMENS_CAMPOS = [
@@ -471,7 +662,7 @@ const PS_GUIAS = {
     titulo: 'Premissas Adicionais',
     icon: 'user-plus',
     abas: () => [
-      psAbaWide({ table: 'tb_contratacoes_adicionais', label: 'Contratações Adicionais', format: 'number', decimals: 1, hasTipoDimens: true, agg: 'sum' }),
+      psAbaTurmas(),
       psAbaWide({ table: 'tb_spam', label: 'Spam Supervisão', format: 'number', decimals: 1 }),
       psAbaWide({ table: 'tb_jovens', label: 'Jovem Aprendiz', format: 'number', decimals: 1, agg: 'sum' }),
     ],
@@ -675,6 +866,7 @@ async function renderPlanilhaPage(container, meta, opts) {
         <button type="button" class="primary" id="ps-salvar">${Icon('save')} <span id="ps-salvar-txt">Salvar</span></button>
       </div>
       <div class="ps-note small" id="ps-note"></div>
+      <section class="panel pt" id="ps-turmas" aria-label="Turmas de treinamento" hidden></section>
       <div class="panel ps-wrap"><table class="ps-grid" id="ps-grid"></table></div>
       ${modoOp ? `<div class="ps-seq">
         <button type="button" id="ps-ant">${Icon('arrow-right', { className: 'ps-flip' })} Anterior</button>
@@ -766,6 +958,8 @@ async function renderPlanilhaPage(container, meta, opts) {
       else if (!modoOp && st.ctx.mesBase) notas.push('Mês-base por operação: o último mês real de cada uma.');
     }
     $('#ps-note').textContent = notas.filter(Boolean).join(' ');
+    // Aba de turmas: a grade é resultado (só leitura), sem edição por célula.
+    for (const s of ['#ps-replicar', '#ps-importar', '#ps-descartar', '#ps-salvar']) $(s).style.display = aba().turmas ? 'none' : '';
     desenharCiclo();
     desenhar();
   }
@@ -799,6 +993,78 @@ async function renderPlanilhaPage(container, meta, opts) {
       toast(limpar ? 'Ciclo de projeção automático.' : `Ciclo de projeção: ${Fmt.mes(ini + '-01')} a ${Fmt.mes(fim + '-01')}.`);
     } catch (e) { toast(e.message, true); desenharCiclo(); }
   }
+
+  // Painel de turmas (aba Contratações Adicionais): segue a busca e o
+  // filtro de filial da planilha; na tela da operação, só as dela.
+  function turmasVisiveis() {
+    const b = st.busca.trim().toLowerCase();
+    return (st.data.turmas || []).filter(t => (!modoOp || t.nom_operacao === opts.operacao)
+      && (!b || String(t.nom_operacao).toLowerCase().includes(b))
+      && (!st.filial || t.unidade === st.filial));
+  }
+  function desenharTurmas() {
+    const box = $('#ps-turmas');
+    const ativo = !!aba().turmas;
+    box.hidden = !ativo;
+    if (!ativo) { box.innerHTML = ''; return; }
+    const doEscopo = (st.data.turmas || []).filter(t => !modoOp || t.nom_operacao === opts.operacao);
+    const lista = turmasVisiveis();
+    const conta = lista.length === doEscopo.length ? `${doEscopo.length} turma(s)` : `${lista.length} de ${doEscopo.length} turma(s)`;
+    box.innerHTML = `
+      <div class="pt-cab">
+        <div class="pt-cab-txt">
+          <h3>Turmas de treinamento</h3>
+          <p class="small">Cada turma soma os agentes nos meses do treinamento, na proporção dos dias úteis do mês que o período ocupa.</p>
+        </div>
+        <span class="pt-conta small">${conta}</span>
+        <button type="button" class="primary" id="pt-nova">${Icon('plus')} Nova turma</button>
+      </div>
+      ${lista.length ? `<div class="pt-lista-wrap"><table class="pt-lista">
+        <thead><tr>
+          ${modoOp ? '' : '<th scope="col">Operação</th>'}<th scope="col">Filial</th><th scope="col">Início</th><th scope="col">Fim</th>
+          <th scope="col">Duração</th><th scope="col">Semana</th><th scope="col" class="num">Agentes</th>
+          <th scope="col">Agentes por mês</th><th scope="col">Observação</th><th scope="col"><span class="pt-oculto">Ações</span></th>
+        </tr></thead>
+        <tbody>${lista.map(t => {
+          const d = Turmas.distribuir(t);
+          return `<tr data-id="${escapeHtml(t.id)}">
+            ${modoOp ? '' : `<td class="pt-op" title="${escapeHtml(t.nom_operacao)}">${escapeHtml(t.nom_operacao)}</td>`}
+            <td>${escapeHtml(t.unidade || '')}</td>
+            <td class="pt-data">${psDataBR(d.inicio)}</td>
+            <td class="pt-data">${psDataBR(d.fim)}</td>
+            <td>${t.dias} ${t.contagem === 'uteis' ? 'dias úteis' : 'dias corridos'}</td>
+            <td>${Number(t.escala) === 6 ? '6 dias' : '5 dias'}</td>
+            <td class="num"><strong>${psFmtAgentes(t.agentes)}</strong></td>
+            <td><div class="pt-chips">${d.meses.map(m => `<span class="pt-chip" title="${m.dias} de ${m.diasMes} dias úteis do mês">${escapeHtml(Fmt.mes(m.mes))} <b>${psFmtAgentes(m.valor)}</b></span>`).join('')}</div></td>
+            <td class="pt-obs" title="${escapeHtml(t.observacao || '')}">${escapeHtml(t.observacao || '')}</td>
+            <td class="pt-acoes">
+              <button type="button" class="icon-btn" data-editar title="Editar turma" aria-label="Editar turma">${Icon('pencil')}</button>
+              <button type="button" class="icon-btn" data-copiar title="Copiar turma (abre o formulário com os mesmos dados)" aria-label="Copiar turma">${Icon('copy')}</button>
+              <button type="button" class="icon-btn" data-excluir title="Excluir turma" aria-label="Excluir turma">${Icon('trash-2')}</button>
+            </td>
+          </tr>`;
+        }).join('')}</tbody></table></div>`
+        : `<div class="empty-state">${doEscopo.length ? 'Nenhuma turma para os filtros escolhidos.' : 'Nenhuma turma cadastrada. Clique em <strong>Nova turma</strong> para começar.'}</div>`}`;
+    applyIcons(box);
+  }
+  $('#ps-turmas').addEventListener('click', async (e) => {
+    const cfg = { opFixa: modoOp ? opts.operacao : null, filial: st.filial };
+    if (e.target.closest('#pt-nova')) { psFormTurma(meta, null, cfg, carregar); return; }
+    const tr = e.target.closest('tr[data-id]');
+    const t = tr && (st.data.turmas || []).find(x => x.id === tr.dataset.id);
+    if (!t) return;
+    if (e.target.closest('[data-editar]')) psFormTurma(meta, t, cfg, carregar);
+    else if (e.target.closest('[data-copiar]')) psFormTurma(meta, { ...t, id: null }, cfg, carregar);
+    else if (e.target.closest('[data-excluir]')) {
+      const ok = await psConfirmar(`Excluir a turma de ${psDataBR(t.data_inicio)} (${t.nom_operacao} · ${t.unidade}, ${psFmtAgentes(t.agentes)} agentes)?`, { ok: 'Excluir', perigo: true });
+      if (!ok) return;
+      try {
+        await Api.del('/api/turmas-adicionais', { id: t.id });
+        toast('Turma excluída.');
+        await carregar();
+      } catch (err) { toast(err.message, true); }
+    }
+  });
 
   function celulaHtml(row, col, r, c) {
     const cell = row.cells[col.key] || { v: null, editable: false };
@@ -845,6 +1111,11 @@ async function renderPlanilhaPage(container, meta, opts) {
     if (!rows.length) {
       html += `<tr><td colspan="${cols.length + 3}"><div class="empty-state">Nenhuma linha para os filtros escolhidos.</div></td></tr>`;
     }
+    // Abas com linha Total e resultado (Distribuição): primeiro as linhas de
+    // entrada (% por filial + Total); abaixo, separado por um título, os
+    // números calculados (uma linha por filial + total da operação).
+    const resultadoAbaixo = !!(a.subtotal && a.resultado);
+    let calculadas = '';
     rows.forEach((row, r) => {
       const inicioGrupo = r === 0 || rows[r - 1].op !== row.op;
       // Operação com mais de uma linha (várias filiais/tipos): o nome aparece
@@ -855,7 +1126,8 @@ async function renderPlanilhaPage(container, meta, opts) {
         let fim = r + 1;
         while (fim < rows.length && rows[fim].op === row.op) fim++;
         const linhas = fim - r;
-        const span = linhas * (a.resultado ? 2 : 1) + (a.subtotal ? 1 : 0) + (a.subtotal && a.resultado?.total ? 1 : 0);
+        const span = linhas * (a.resultado ? 2 : 1) + (a.subtotal ? 1 : 0) + (a.subtotal && a.resultado?.total ? 1 : 0)
+          + (resultadoAbaixo ? 1 : 0);
         celulaOp = `<th scope="rowgroup" class="ps-c-op${span > 1 ? ' ps-mesclada' : ''}" rowspan="${span}" title="${escapeHtml(row.op)}">${escapeHtml(row.op)}</th>`;
       }
       html += `<tr class="${inicioGrupo ? 'ps-grupo' : ''}" data-row="${r}">
@@ -866,16 +1138,23 @@ async function renderPlanilhaPage(container, meta, opts) {
       </tr>`;
       // Linha calculada do indicador resultante (preenchida em atualizarAgregados).
       if (a.resultado) {
-        html += `<tr class="ps-resultado" data-res-row="${r}">
-          <td class="ps-c-sub ps-res-rot">${escapeHtml(a.resultado.label)}</td>
+        const linhaRes = `<tr class="ps-resultado" data-res-row="${r}">
+          <td class="ps-c-sub ps-res-rot"${resultadoAbaixo ? ` title="${escapeHtml(a.resultado.label + ' · ' + row.sub)}"` : ''}>${escapeHtml(resultadoAbaixo ? row.sub : a.resultado.label)}</td>
           ${cols.map((col, c) => `<td class="ps-ro ps-res" data-res-c="${c}"></td>`).join('')}
           ${colLinha ? '<td></td>' : ''}
         </tr>`;
+        if (resultadoAbaixo) calculadas += linhaRes;
+        else html += linhaRes;
       }
       const fimGrupo = r === rows.length - 1 || rows[r + 1].op !== row.op;
       if (a.subtotal && fimGrupo) {
         html += `<tr class="ps-subtotal" data-sub-op="${escapeHtml(row.op)}"><td class="ps-c-sub"><strong>Total</strong></td>
           ${cols.map((col, c) => `<td class="ps-agg" data-sub-c="${c}"></td>`).join('')}</tr>`;
+        if (resultadoAbaixo) {
+          html += `<tr class="ps-res-cab"><td class="ps-c-sub" colspan="${cols.length + 1 + (colLinha ? 1 : 0)}">${Icon('sigma', { size: 13 })} ${escapeHtml(a.resultado.label)} <span>· calculado (só leitura)</span></td></tr>`
+            + calculadas;
+          calculadas = '';
+        }
         if (a.resultado && a.resultado.total) {
           html += `<tr class="ps-resultado ps-res-total" data-res-total-op="${escapeHtml(row.op)}"><td class="ps-c-sub ps-res-rot">${escapeHtml(a.resultado.total)}</td>
             ${cols.map((col, c) => `<td class="ps-ro ps-res" data-res-c="${c}"></td>`).join('')}</tr>`;
@@ -888,6 +1167,7 @@ async function renderPlanilhaPage(container, meta, opts) {
         ${cols.map((col, c) => `<td class="ps-agg" data-foot-c="${c}"></td>`).join('')}<td class="ps-agg" data-foot-all></td></tr></tfoot>`;
     }
     grid.innerHTML = html;
+    desenharTurmas();
     aplicarBloqueio();
     atualizarAgregados();
     atualizarBarra();

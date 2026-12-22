@@ -218,7 +218,9 @@ function buildComplete(ano) {
   const tbTo = mapByKey(DB.prepare('SELECT * FROM tb_to').all(), r => keyDist(r.referencia, r.nom_operacao, r.unidade));
   const tbFerias = mapByKey(DB.prepare('SELECT * FROM tb_ferias').all(), r => keyDist(r.referencia, r.nom_operacao, r.unidade));
   const tbFolga = mapByKey(DB.prepare('SELECT * FROM tb_folga').all(), r => keyDist(r.referencia, r.nom_operacao, r.unidade));
-  const tbContrat = mapByKey(DB.prepare('SELECT * FROM tb_contratacoes_adicionais').all(), r => keyDist(r.referencia, r.nom_operacao, r.unidade));
+  // Contratações Adicionais: cadastradas por turma de treinamento e rateadas
+  // pelos meses do período (Turmas, em calendario.js).
+  const tbContrat = Turmas.mensal(DB.prepare('SELECT * FROM tb_turmas_adicionais ORDER BY rowid').all(), keyDist);
   const tbEvasoes = mapByKey(DB.prepare('SELECT * FROM tb_evasoes').all(), r => keyDist(r.referencia, r.nom_operacao, r.unidade));
   const tbCprb = mapByKey(DB.prepare('SELECT * FROM tb_cprb').all(), r => keyDist(r.referencia, r.nom_operacao, r.unidade));
   const tbReajuste = mapByKey(DB.prepare('SELECT * FROM tb_reajuste').all(), r => keyDist(r.referencia, r.nom_operacao, r.unidade));
