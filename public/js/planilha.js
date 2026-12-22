@@ -150,9 +150,27 @@ function psAbaWide(def) {
     subLabel: 'Filial',
     agg: 'agg' in def ? def.agg : 'avg',
     subtotal: def.subtotal || null,
-    note: def.note || '',
+    resultado: def.resultado || null,
+    note: (def.note || '')
+      + (def.resultado ? ` A linha "${def.resultado.label}" mostra o total da operação no mês × o % da filial e se atualiza enquanto você digita.` : ''),
     async load(ctx) {
       const raw = await Api.get(`/api/raw/${def.table}`);
+      // Base da linha resultante: total da operação por mês, uma parcela por
+      // tipo (o motor arredonda cada uma — ARRED(total × %)).
+      let bases = null;
+      if (def.resultado) {
+        bases = new Map();
+        const anos = [...new Set(ctx.months.map(m => Number(m.slice(0, 4))))];
+        for (const ano of anos.sort((a, b) => b - a)) {
+          for (const r of await Api.get(`/api/base-distribuicao?ano=${ano}`)) {
+            const k = `${r.nom_operacao}|${r.referencia}`;
+            if (!bases.has(k)) bases.set(k, { ano, lista: [], real: r.tipo_linha !== 'PROJETADO' });
+            const b = bases.get(k);
+            if (b.ano !== ano) continue; // mês já veio da projeção do ano mais recente
+            b.lista.push(r[def.resultado.campo]);
+          }
+        }
+      }
       // Última linha lida vence (igual ao motor), inclusive entre tipos.
       const efetivo = new Map();
       for (const r of raw) efetivo.set(`${r.nom_operacao}|${r.unidade}|${r.referencia}`, r);
@@ -162,7 +180,15 @@ function psAbaWide(def) {
           const r = efetivo.get(`${p.op}|${p.sub}|${m}`);
           cells[m] = { v: r ? r.valor : null, editable: true, tipo: r ? r.tipo_dimens : undefined };
         }
-        return { id: `${p.op}|${p.sub}`, op: p.op, sub: p.sub, cells };
+        let resultado = null;
+        if (bases) {
+          resultado = {};
+          for (const m of ctx.months) {
+            const b = bases.get(`${p.op}|${m}`);
+            if (b && b.lista.some(x => x != null)) resultado[m] = { bases: b.lista, real: b.real };
+          }
+        }
+        return { id: `${p.op}|${p.sub}`, op: p.op, sub: p.sub, cells, resultado };
       });
       return { columns: psColunasMeses(ctx), rows };
     },
@@ -344,7 +370,7 @@ function psAbaUnitarios() {
     { key: 'unitario_g3', label: 'Unitário G3 (R$)', spec: { format: 'currency' } },
     { key: 'abandono', label: 'Abandono (%)', spec: { format: 'percent', decimals: 2 } },
     { key: 'shortcalls', label: 'Shortcalls (%)', spec: { format: 'percent', decimals: 2 } },
-    { key: 'tipo_faturamento', label: 'Tipo Faturamento', spec: { format: 'select', options: ['TEMPO LOGADO', 'POSIÇÃO', 'MINUTAGEM', 'EVENTO'] } },
+    { key: 'tipo_faturamento', label: 'Tipo Faturamento', spec: { format: 'select', get options() { return tiposFaturamentoAtuais(); } } },
   ];
   return {
     key: 'tb_unitarios',
@@ -451,8 +477,10 @@ const PS_GUIAS = {
     titulo: 'Distribuição (Volume & HC)',
     icon: 'pie-chart',
     abas: () => [
-      psAbaWide({ table: 'tb_distribuicao_volume', label: 'Distribuição de Volume (%)', format: 'percent', decimals: 2, agg: null, subtotal: 'sum', note: 'A linha Total de cada operação precisa fechar 100% em cada mês.' }),
-      psAbaWide({ table: 'tb_distribuicao_hc', label: 'Distribuição de HC (%)', format: 'percent', decimals: 2, agg: null, subtotal: 'sum', note: 'A linha Total de cada operação precisa fechar 100% em cada mês.' }),
+      psAbaWide({ table: 'tb_distribuicao_volume', label: 'Distribuição de Volume (%)', format: 'percent', decimals: 2, agg: null, subtotal: 'sum', note: 'A linha Total de cada operação precisa fechar 100% em cada mês.',
+        resultado: { campo: 'volume', label: 'Volume da filial', total: 'Volume da operação', spec: { format: 'number', decimals: 0 } } }),
+      psAbaWide({ table: 'tb_distribuicao_hc', label: 'Distribuição de HC (%)', format: 'percent', decimals: 2, agg: null, subtotal: 'sum', note: 'A linha Total de cada operação precisa fechar 100% em cada mês.',
+        resultado: { campo: 'hc', label: 'HC da filial', total: 'HC da operação', spec: { format: 'number', decimals: 0 } } }),
     ],
   },
   ajustePremissas: {
@@ -783,7 +811,7 @@ async function renderPlanilhaPage(container, meta, opts) {
         let fim = r + 1;
         while (fim < rows.length && rows[fim].op === row.op) fim++;
         const linhas = fim - r;
-        const span = linhas * (a.resultado ? 2 : 1) + (a.subtotal ? 1 : 0);
+        const span = linhas * (a.resultado ? 2 : 1) + (a.subtotal ? 1 : 0) + (a.subtotal && a.resultado?.total ? 1 : 0);
         celulaOp = `<th scope="rowgroup" class="ps-c-op${span > 1 ? ' ps-mesclada' : ''}" rowspan="${span}" title="${escapeHtml(row.op)}">${escapeHtml(row.op)}</th>`;
       }
       html += `<tr class="${inicioGrupo ? 'ps-grupo' : ''}" data-row="${r}">
@@ -804,6 +832,10 @@ async function renderPlanilhaPage(container, meta, opts) {
       if (a.subtotal && fimGrupo) {
         html += `<tr class="ps-subtotal" data-sub-op="${escapeHtml(row.op)}"><td class="ps-c-sub"><strong>Total</strong></td>
           ${cols.map((col, c) => `<td class="ps-agg" data-sub-c="${c}"></td>`).join('')}</tr>`;
+        if (a.resultado && a.resultado.total) {
+          html += `<tr class="ps-resultado ps-res-total" data-res-total-op="${escapeHtml(row.op)}"><td class="ps-c-sub ps-res-rot">${escapeHtml(a.resultado.total)}</td>
+            ${cols.map((col, c) => `<td class="ps-ro ps-res" data-res-c="${c}"></td>`).join('')}</tr>`;
+        }
       }
     });
     html += '</tbody>';
@@ -849,6 +881,18 @@ async function renderPlanilhaPage(container, meta, opts) {
           const el = tr.querySelector(`[data-res-c="${c}"]`);
           const b = row.resultado && row.resultado[col.mes];
           el.classList.remove('ps-res-alt', 'ps-invalid');
+          if (b && b.bases) {
+            // Distribuição: Σ ARRED(total da operação × % da filial), como o motor.
+            const pct = valorAtual(row, col);
+            if (typeof pct === 'number' && Number.isNaN(pct)) { el.textContent = '—'; el.classList.add('ps-invalid'); el.title = 'Percentual inválido'; return; }
+            if (pct == null) { el.textContent = ''; el.title = 'Sem % informado para a filial neste mês'; return; }
+            const total = b.bases.reduce((s, x) => s + (Number(x) || 0), 0);
+            const v = b.bases.reduce((s, x) => s + Math.round((Number(x) || 0) * pct), 0);
+            el.textContent = psFormat(v, rs);
+            el.classList.toggle('ps-res-alt', st.dirty.has(dkey(row, col)));
+            el.title = `${psFormat(total, rs)} (${b.real ? 'mês real' : 'projetado'}) × ${psFormat(pct, a.spec)}% = ${psFormat(v, rs)}`;
+            return;
+          }
           if (!b || b.v == null) { el.textContent = ''; el.title = 'Sem dado de Dimensionamento neste mês'; return; }
           if (b.real) { el.textContent = psFormat(b.v, rs); el.title = 'Mês real: valor cadastrado no Dimensionamento (sem ajuste)'; return; }
           const pct = valorAtual(row, col);
@@ -862,6 +906,17 @@ async function renderPlanilhaPage(container, meta, opts) {
         });
       });
     }
+    // Total da operação (base da distribuição), abaixo da linha Total.
+    grid.querySelectorAll('tr[data-res-total-op]').forEach(tr => {
+      const row = st.data.rows.find(x => x.op === tr.dataset.resTotalOp);
+      cols.forEach((col, c) => {
+        const el = tr.querySelector(`[data-res-c="${c}"]`);
+        const b = row && row.resultado && row.resultado[col.mes];
+        if (!b || !b.bases) { el.textContent = ''; return; }
+        el.textContent = psFormat(b.bases.reduce((s, x) => s + (Number(x) || 0), 0), a.resultado.spec);
+        el.title = b.real ? 'Mês real: total cadastrado no Dimensionamento' : 'Projeção do motor (com Ajuste de Premissas)';
+      });
+    });
     if (a.agg && !a.semMeses) {
       rows.forEach((row, r) => {
         const el = grid.querySelector(`[data-agg-row="${r}"]`);

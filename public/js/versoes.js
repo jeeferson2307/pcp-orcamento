@@ -14,6 +14,7 @@ function fmtMomento(iso) {
 // absenteísmo de 0.065 precisa aparecer como 6,50%, não como 0.065).
 function fmtValorVersao(v, formato) {
   if (v == null || v === '') return '—';
+  if (formato === 'formula') return Formulas.textoLegivel(v);
   if (formato === 'texto') return String(v);
   const n = Number(v);
   if (Number.isNaN(n)) return String(v);
@@ -61,7 +62,7 @@ async function renderVersoesPage(container) {
 
     container.innerHTML = `
       <div class="toolbar">
-        <span class="small" title="Identificador do motor de cálculo: um hash do próprio calc.js, que muda sozinho a cada alteração na fórmula.">${versoes.length} versão(ões) · motor de cálculo ${escapeHtml(engine)}</span>
+        <span class="small" title="Identificador do motor de cálculo: um hash do próprio calc.js (muda sozinho a cada alteração no código), mais as fórmulas padrão alteradas em Configurações › Parâmetros calculados.">${versoes.length} versão(ões) · motor de cálculo ${escapeHtml(engine)}</span>
         <button class="primary" id="btn-nova-versao">${Icon('plus')} Criar versão</button>
       </div>
       ${pendentes > 0

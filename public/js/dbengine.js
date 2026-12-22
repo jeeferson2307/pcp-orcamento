@@ -91,6 +91,9 @@ const Engine = (() => {
       window.DB.exec(`ALTER TABLE tb_premissas_dimens ADD COLUMN ocupacao_garantia REAL`);
     }
     if (colsOp.includes('desc_centro_de_custo')) migrarCentroDeCusto();
+    // Fórmulas do motor (Configurações › Parâmetros calculados): cria a tabela
+    // com as regras padrão na primeira abertura; nada já gravado é alterado.
+    Formulas.garantirTabela();
   }
 
   // Centro de custo deixou de ser um punhado de colunas copiadas dentro de

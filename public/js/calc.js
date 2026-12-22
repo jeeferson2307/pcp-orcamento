@@ -2,6 +2,9 @@
 //   TB_PREMISSAS_DIMENS -> TB_PROJECAO_FORECAST -> TB_PROJECAO_FORECAST_COMPLETO -> TB_PROJECAO_FORECAST_FINAL
 // (Versão para navegador — idêntica a src/calc.js, usando window.DB em vez de require('./db'))
 
+// Tipos de faturamento padrão. As regras de cada um (quantidade faturável,
+// PA fixa, HC Bruto...) são fórmulas editáveis: ver formulas.js e a tela
+// Configurações › Parâmetros calculados.
 const TEMPO_LOGADO = 'TEMPO LOGADO';
 const POSICAO = 'POSIÇÃO';
 const MINUTAGEM_T = 'MINUTAGEM';
@@ -103,12 +106,18 @@ function buildForecast(ano) {
   // ou antes dele, por definição).
   const historico = preenchidas;
 
+  // Fórmulas do motor: Configurações › Parâmetros calculados (formulas.js).
+  const F = Formulas.montar();
+
   const real = historico.map(r => {
     const diasFaturamento = diasDe(r.referencia, r.nom_operacao);
-    // Minutagem = produtividade líquida: minutos de volume atendidos por HC
-    // efetivamente produtivo (desconta a Pausa cadastrada em Dimensionamento).
-    const hcEfetivo = r.hc_dimensionado ? r.hc_dimensionado * (1 - (r.pausa ?? 0)) : 0;
-    const minutagem = (!hcEfetivo) ? null : (r.volume * r.tma) / 60 / hcEfetivo;
+    // Minutagem = produtividade líquida (parâmetro "Minutagem (mês real)").
+    const ctxReal = F.real({
+      volume: r.volume, tma: r.tma, pausa: r.pausa, ocupacao: r.ocupacao,
+      hc_dimensionado: r.hc_dimensionado, hc_contratado: r.hc_contratado,
+      dias_faturamento: diasFaturamento, tipo_dimens: r.tipo_dimens, operacao: r.nom_operacao,
+    });
+    const minutagem = ctxReal.minutagem_real ?? null;
     // Ajuste de Premissas só vale pra meses projetados (ver seção 2 do
     // Glossário) — mês real nunca tem ajuste aplicado.
     return { ...r, dias_faturamento: diasFaturamento, minutagem, tipo_linha: 'REAL', ajuste_volume: null, ajuste_tma: null, ajuste_pausa: null };
@@ -146,22 +155,22 @@ function buildForecast(ano) {
     const minutBase = ultima.minutagem;
     const pausaBase = ultima.pausa ?? 0;
     const hcContratadoBase = ultima.hc_contratado ?? null;
-    const temContratado = hcContratadoBase != null && hcContratadoBase !== 0;
 
     for (const mes of mesesProj) {
       const dias = diasDe(mes, ultima.nom_operacao);
       const ajuste = ajustes.get(`${mes}__${ultima.nom_operacao}`);
-      const volPrjBase = (!diasBase) ? 0 : (volBase / diasBase) * dias;
-      const volPrj = volPrjBase * (1 + (ajuste?.ajuste_volume ?? 0));
-      const tmaPrj = ultima.tma * (1 + (ajuste?.ajuste_tma ?? 0));
-      const pausaPrj = pausaBase * (1 + (ajuste?.ajuste_pausa ?? 0));
-      // Inverso da fórmula de Minutagem: mantém a mesma produtividade líquida
-      // (já descontada a Pausa, já com os ajustes de Volume/TMA/Pausa do mês)
-      // observada no mês-base ao projetar o HC.
-      const hcPrj = temContratado
-        ? hcContratadoBase
-        : ((!minutBase) ? null : (volPrj * tmaPrj) / 60 / (minutBase * (1 - pausaPrj)));
-      const minutagemPrj = (hcPrj && (1 - pausaPrj) !== 0) ? (volPrj * tmaPrj) / 60 / (hcPrj * (1 - pausaPrj)) : minutBase;
+      // Volume/TMA/Pausa/HC/Minutagem projetados: parâmetros da etapa Projeção.
+      const ctxPrj = F.projecao({
+        volume_base: volBase, tma_base: ultima.tma, pausa_base: pausaBase, ocupacao: ultima.ocupacao,
+        dias_base: diasBase, minutagem_base: minutBase, hc_contratado_base: hcContratadoBase, dias,
+        ajuste_volume: ajuste?.ajuste_volume ?? null, ajuste_tma: ajuste?.ajuste_tma ?? null,
+        ajuste_pausa: ajuste?.ajuste_pausa ?? null, tipo_dimens: ultima.tipo_dimens, operacao: ultima.nom_operacao,
+      });
+      const volPrj = ctxPrj.volume_projetado ?? null;
+      const tmaPrj = ctxPrj.tma_projetado ?? null;
+      const pausaPrj = ctxPrj.pausa_projetada ?? null;
+      const hcPrj = ctxPrj.hc_projetado ?? null;
+      const minutagemPrj = ctxPrj.minutagem_projetada ?? null;
       projetado.push({
         ...ultima,
         referencia: mes,
@@ -193,6 +202,7 @@ function buildForecast(ano) {
 // ---------------------------------------------------------------
 function buildComplete(ano) {
   const forecast = buildForecast(ano);
+  const F = Formulas.montar();
   const filiais = DB.prepare('SELECT * FROM d_filiais').all();
 
   const distHcRows = DB.prepare('SELECT * FROM tb_distribuicao_hc').all();
@@ -240,7 +250,7 @@ function buildComplete(ano) {
   // cheio em cada uma (que duplicaria/multiplicaria o HC Contratado por filial).
   const hcBasedFiliaisPorOperacao = new Map();
   for (const u of tbUnitarios.values()) {
-    if (u.tipo_faturamento === TEMPO_LOGADO || u.tipo_faturamento === POSICAO) {
+    if (F.paFixa(u.tipo_faturamento)) {
       hcBasedFiliaisPorOperacao.set(u.operacao, (hcBasedFiliaisPorOperacao.get(u.operacao) || 0) + 1);
     }
   }
@@ -260,79 +270,68 @@ function buildComplete(ano) {
       const keyUnit = `${unidade}${f.nom_operacao}`;
       const unit = tbUnitarios.get(keyUnit) || {};
       const tipoFat = unit.tipo_faturamento;
-      const isHcBased = tipoFat === TEMPO_LOGADO || tipoFat === POSICAO;
 
-      const volumeRevisado = Math.round(f.volume * pcrtVolume);
-      // Faturamento por Tempo Logado/Posição (PA fixa): o HC Contratado é um
+      // Faturamento por PA fixa (Tempo Logado/Posição): o HC Contratado é um
       // número fechado por operação — mas quando a operação tem mais de uma
-      // filial (ex.: cadastrada em Tempo Logado/Posição em duas filiais), a
-      // % de Distribuição de HC ainda decide QUAL filial recebe esse HC, senão
-      // o mesmo HC Contratado é somado uma vez por filial (duplicando o total).
-      // Se a filial não tem % própria (pcrtHc null): 0% quando a operação já
-      // tem Distribuição de HC cadastrada em ALGUMA filial (ela só não bateu
-      // nesta); sem NENHUMA Distribuição de HC cadastrada, divide o HC
-      // Contratado em partes iguais entre as filiais que faturam essa operação
-      // por Tempo Logado/Posição (1 filial só = 100% pra ela, igual antes).
+      // filial, a % de Distribuição de HC ainda decide QUAL filial recebe esse
+      // HC. Se a filial não tem % própria (pcrtHc null): 0% quando a operação
+      // já tem Distribuição de HC cadastrada em ALGUMA filial; sem NENHUMA,
+      // divide o HC Contratado em partes iguais entre as filiais de PA fixa.
+      // Vira a variável "% Distribuição HC (PA fixa)" das fórmulas.
       const pcrtHcTempoLogadoPosicao = pcrtHc != null
         ? pcrtHc
         : operacoesComDistHc.has(f.nom_operacao) ? 0 : 1 / (hcBasedFiliaisPorOperacao.get(f.nom_operacao) || 1);
-      const hcRevisado = (isHcBased && f.hc_contratado > 0)
-        ? Math.round(f.hc_contratado * pcrtHcTempoLogadoPosicao)
-        : Math.round((f.hc_contratado > 0 ? f.hc_contratado : f.hc_dimensionado) * pcrtHc);
-      // % de Distribuição de HC efetivamente usado no cálculo acima (igual
-      // pcrtHc na maioria dos casos; no caso Tempo Logado/Posição com HC
-      // Contratado, é o pcrtHcTempoLogadoPosicao — já com o fallback de
-      // "sem Distribuição cadastrada" aplicado). Exposto no Analítico.
-      const pctDistribuicaoHcAplicado = (isHcBased && f.hc_contratado > 0) ? pcrtHcTempoLogadoPosicao : pcrtHc;
 
       const abs = tbAbs.get(kDist)?.valor ?? 0;
       const to_ = tbTo.get(kDist)?.valor ?? 0;
       const ferias = tbFerias.get(kDist)?.valor ?? 0;
       const folga = tbFolga.get(kDist)?.valor ?? 0;
-
-      // Reposições ficam fracionárias (necessidade real do mês); o arredondamento
-      // para cima acontece uma única vez, no Total de Contratações.
-      const reposicoes = (f.hc_dimensionado * to_ * pcrtHc) || 0;
       const contratacoesAdicionais = tbContrat.get(kDist)?.valor ?? 0;
       const evasao = tbEvasoes.get(kDist)?.valor ?? 0;
-      const totalContratacoes = roundUp((reposicoes + contratacoesAdicionais) / (1 - evasao), 0) || 0;
-
       const cprb = tbCprb.get(kDist) || {};
       const reajuste = tbReajuste.get(kDist) || {};
-      const unitarioReajustado = (unit.unitario_g3 ?? 0) * (1 + (cprb.valor ?? 0)) * (1 + (reajuste.valor ?? 0));
-
-      // TEMPO LOGADO: HC Bruto = HC Revisado direto (PA fixa por tempo logado,
-      // não infla por TFL). POSIÇÃO: apesar de também ser PA fixa (HC Revisado
-      // vem do HC Contratado, não de Distribuição), o HC Bruto SIM é inflado
-      // por Absenteísmo/Turnover/Férias/Folga, igual Minutagem/Evento — só
-      // Contratações Adicionais entram por cima na sequência (hcCusto).
-      const hcBruto = tipoFat === TEMPO_LOGADO ? hcRevisado : hcRevisado / (1 - (abs + to_ + ferias + folga));
-      const hcCusto = hcBruto + totalContratacoes;
-
-      let numeradorFaturamento = 0;
-      if (tipoFat === TEMPO_LOGADO || tipoFat === POSICAO) numeradorFaturamento = hcRevisado / f.ocupacao;
-      else if (tipoFat === MINUTAGEM_T) numeradorFaturamento = volumeRevisado * (1 - ((unit.abandono ?? 0) + (unit.shortcalls ?? 0))) * f.tma / 60;
-      else if (tipoFat === EVENTO) numeradorFaturamento = volumeRevisado * (1 - ((unit.abandono ?? 0) + (unit.shortcalls ?? 0)));
-
       const cadOp = cadastroOperacoes.get(keyUnit) || {};
-
       const chaveCc = `${fil.cod_empresa}${fil.cod_filial}${cadOp.cod_centro_de_custo ?? ''}`;
-      const totalTfl = abs + to_ + ferias + folga;
       const pesoFeriadoNac = pesoFeriadoNacional;
       const pesoFeriadoLoc = tbFerLoc.get(kDist)?.valor ?? null;
       // Cadastrada em Cadastro Dimensionamento, só preenchível quando há HC
       // Contratado (faturamento por Tempo Logado/Posição, PA fixa).
       const ocupacaoGarantia = f.ocupacao_garantia ?? 0;
       const qtdJovens = tbJovens.get(kDist)?.valor ?? 0;
-      const hcDimJovem = hcBruto + qtdJovens;
       const spam = tbSpam.get(kDist)?.valor ?? null;
-      const qtdSupervisores = spam ? hcRevisado / spam : null;
-      const paHcInfra = isHcBased ? hcRevisado / f.ocupacao : (hcRevisado / f.ocupacao) * 1.06;
-      // Taxa medida contra as PAs sem o buffer de 6% (Minutagem/Evento): não
-      // divide a Ocupação por 1,06, então a taxa = Ocupação em todos os tipos.
-      const txOcupPaInfra = hcRevisado === 0 ? 1 : hcRevisado / (hcRevisado / f.ocupacao);
       const receitaBodyshop = tbBodyshop.get(kDist)?.valor ?? 0;
-      const receita = numeradorFaturamento * unitarioReajustado + receitaBodyshop;
+
+      // Todas as contas da linha: parâmetros da etapa Resultado (HC Revisado,
+      // HC Bruto, Contratações, Quantidade faturável, Receita, PA Infra...).
+      const c = F.resultado({
+        volume: f.volume, tma: f.tma, pausa: f.pausa, ocupacao: f.ocupacao, ocupacao_garantia: f.ocupacao_garantia,
+        hc_dimensionado: f.hc_dimensionado, hc_contratado: f.hc_contratado, minutagem: f.minutagem,
+        dias_faturamento: f.dias_faturamento,
+        pct_dist_volume: pcrtVolume, pct_dist_hc: pcrtHc, pct_dist_hc_pa_fixa: pcrtHcTempoLogadoPosicao,
+        absenteismo: abs, turnover: to_, ferias, folga, evasao,
+        contratacoes_adicionais: contratacoesAdicionais, qtd_jovens: qtdJovens, spam,
+        unitario_g3: unit.unitario_g3 ?? null, abandono: unit.abandono ?? null, shortcalls: unit.shortcalls ?? null,
+        cprb: cprb.valor ?? 0, reajuste: reajuste.valor ?? 0, bodyshop: receitaBodyshop,
+        tipo_faturamento: tipoFat ?? null, peso_feriado_nacional: pesoFeriadoNacional,
+        tipo_escala: cadOp.tipo_escala ?? null, tipo_linha: f.tipo_linha, tipo_dimens: f.tipo_dimens,
+        operacao: f.nom_operacao, filial: unidade,
+      });
+      const v = (k) => (c[k] === undefined ? null : c[k]);
+      const volumeRevisado = v('volume_revisado');
+      const hcRevisado = v('hc_revisado');
+      const pctDistribuicaoHcAplicado = v('pct_dist_hc_aplicado');
+      const reposicoes = v('reposicoes');
+      const totalContratacoes = v('total_contratacoes');
+      const unitarioReajustado = v('unitario_reajustado');
+      const hcBruto = v('hc_bruto');
+      const hcCusto = v('fte_financeiro');
+      const numeradorFaturamento = v('quantidade_faturavel');
+      const totalTfl = v('total_tfl');
+      const hcDimJovem = v('hc_dim_jovem');
+      const qtdSupervisores = v('supervisores');
+      const paHcInfra = v('pa_hc_infra');
+      const txOcupPaInfra = v('taxa_ocup_pa_infra');
+      const receita = v('receita_bruta');
 
       out.push({
         referencia: f.referencia,
@@ -406,6 +405,8 @@ function buildComplete(ano) {
         // (ver Store.getDashboard/summarize em store.js).
         _numerador_faturamento: numeradorFaturamento,
       });
+      // Parâmetros criados pelo usuário viram colunas do resultado (Analítico).
+      if (F.personalizados.length) { const linha = out[out.length - 1]; for (const p of F.personalizados) linha[p.codigo] = v(p.codigo); }
     }
   }
   return out;

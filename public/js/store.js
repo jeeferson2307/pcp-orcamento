@@ -3,6 +3,12 @@
 // Toda operação que grava dados chama notifyChanged(), que o file-store.js
 // usa para regravar o arquivo .sqlite em disco (debounced).
 
+// Tipos de faturamento atuais (configuráveis em Parâmetros calculados) — usado
+// pelos selects de Tipo Faturamento das telas de cadastro.
+function tiposFaturamentoAtuais() {
+  try { return Store.getTiposFaturamento(); } catch (_) { return ['TEMPO LOGADO', 'POSIÇÃO', 'MINUTAGEM', 'EVENTO']; }
+}
+
 function notifyChanged() {
   if (window.onDbChanged) window.onDbChanged();
 }
@@ -52,6 +58,9 @@ const Store = {
       anoMinDimens, anoMaxDimens, filiaisPorOperacao,
       wideTables: WIDE_TABLES,
       flatTables: Object.fromEntries(Object.entries(FLAT_TABLES).map(([k, v]) => [k, { ...v, columns: columnsOf(k) }])),
+      tiposFaturamento: Store.getTiposFaturamento(),
+      // Parâmetros criados pelo usuário: colunas extras do Analítico.
+      parametrosPersonalizados: Formulas.montar().personalizados,
     };
   },
 
@@ -185,6 +194,18 @@ const Store = {
   // linha "resultante" nas guias Ajuste Volume/TMA (base × (1 + % digitado)).
   // Os ajustes são zerados só dentro de um SAVEPOINT desfeito logo em
   // seguida — o banco não muda e o motor de cálculo é o mesmo.
+  // Base das linhas "resultantes" das guias Distribuição de Volume / HC: o
+  // total da operação em cada mês (real e projetado, já com Ajuste de
+  // Premissas), uma entrada por tipo — o motor arredonda tipo a tipo.
+  // hc segue o HC Revisado: HC Contratado quando houver, senão o dimensionado.
+  getBaseDistribuicao(ano) {
+    return buildForecast(Number(ano)).map(r => ({
+      nom_operacao: r.nom_operacao, referencia: r.referencia, tipo_linha: r.tipo_linha,
+      volume: r.volume ?? null,
+      hc: r.hc_contratado > 0 ? r.hc_contratado : (r.hc_dimensionado ?? null),
+    }));
+  },
+
   getProjecaoSemAjuste(ano) {
     DB.exec('SAVEPOINT ps_sem_ajuste');
     try {
@@ -552,6 +573,218 @@ const Store = {
   // Versionamento (ver versionamento.js). O Store continua sendo a unica
   // porta de entrada da UI: as telas nao falam com o Versionamento direto.
   // ---------------------------------------------------------------
+  // ---------------------------------------------------------------
+  // Parâmetros calculados (fórmulas do motor) — ver formulas.js
+  // ---------------------------------------------------------------
+  getTiposFaturamento() {
+    let lista = null;
+    try { lista = JSON.parse(Versionamento.getConfig('tipos_faturamento') || 'null'); } catch (_) { lista = null; }
+    if (!Array.isArray(lista) || !lista.length) lista = [TEMPO_LOGADO, POSICAO, MINUTAGEM_T, EVENTO];
+    // Tipo já gravado num unitário nunca some da lista (senão o select o perderia).
+    for (const r of DB.prepare('SELECT DISTINCT tipo_faturamento AS t FROM tb_unitarios WHERE tipo_faturamento IS NOT NULL').all()) {
+      if (!lista.includes(r.t)) lista.push(r.t);
+    }
+    return lista;
+  },
+
+  setTiposFaturamento(lista) {
+    const limpa = [];
+    for (const t of lista || []) {
+      const v = String(t || '').trim().toUpperCase();
+      if (v && !limpa.includes(v)) limpa.push(v);
+    }
+    if (!limpa.length) throw new Error('Mantenha pelo menos um tipo de faturamento.');
+    const emUso = DB.prepare('SELECT DISTINCT tipo_faturamento AS t FROM tb_unitarios WHERE tipo_faturamento IS NOT NULL').all().map(r => r.t);
+    const removidosEmUso = emUso.filter(t => !limpa.includes(t));
+    if (removidosEmUso.length) throw new Error(`"${removidosEmUso.join('", "')}" está em uso em Unitários de Faturamento e não pode ser removido.`);
+    Versionamento.setConfig('tipos_faturamento', JSON.stringify(limpa));
+    notifyChanged();
+    return { tipos: limpa };
+  },
+
+  // Blocos (grupos) dos parâmetros: lista ordenada com nome e descrição em
+  // tb_config. Um grupo usado por algum parâmetro sempre aparece, mesmo fora
+  // da lista (ex.: depois de restaurar uma versão antiga).
+  getGruposParametros() {
+    let lista = null;
+    try { lista = JSON.parse(Versionamento.getConfig('grupos_parametros') || 'null'); } catch (_) { lista = null; }
+    if (!Array.isArray(lista) || !lista.length) {
+      lista = Formulas.GRUPOS_PADRAO.map(nome => ({ nome, descricao: Formulas.DESCRICAO_GRUPOS[nome] || '' }));
+    }
+    lista = lista.filter(g => g && g.nome).map(g => ({ nome: String(g.nome), descricao: g.descricao || '' }));
+    for (const r of Formulas.listar()) {
+      const g = r.grupo || 'Personalizados';
+      if (!lista.some(x => x.nome === g)) lista.push({ nome: g, descricao: '' });
+    }
+    return lista;
+  },
+
+  _gravarGrupos(lista) {
+    Versionamento.setConfig('grupos_parametros', JSON.stringify(lista.map(g => ({ nome: g.nome, descricao: g.descricao || '' }))));
+  },
+
+  // Cria (nomeAnterior vazio) ou edita um bloco. Renomear leva junto todos os
+  // parâmetros do bloco (cada um entra no Histórico de Alterações).
+  salvarGrupoParametro(rec) {
+    const nome = String(rec?.nome || '').trim().replace(/\s+/g, ' ');
+    const descricao = String(rec?.descricao || '').trim();
+    const anterior = rec?.nomeAnterior ? String(rec.nomeAnterior) : null;
+    if (!nome) throw new Error('Informe o nome do bloco.');
+    if (nome.length > 40) throw new Error('O nome do bloco tem no máximo 40 caracteres.');
+    const lista = Store.getGruposParametros();
+    const igual = lista.find(g => g.nome.toLowerCase() === nome.toLowerCase() && g.nome !== anterior);
+    if (igual) throw new Error(`Já existe o bloco "${igual.nome}".`);
+    if (!anterior) {
+      lista.push({ nome, descricao });
+    } else {
+      const g = lista.find(x => x.nome === anterior);
+      if (!g) throw new Error('Bloco não encontrado.');
+      g.nome = nome; g.descricao = descricao;
+      if (nome !== anterior) {
+        for (const r of Formulas.listar().filter(r => (r.grupo || 'Personalizados') === anterior)) {
+          Store.putFlat('tb_parametros_calculados', { ...r, grupo: nome });
+        }
+      }
+    }
+    Store._gravarGrupos(lista);
+    notifyChanged();
+    return { ok: true, nome };
+  },
+
+  // Exclui um bloco. Se ele tiver parâmetros, eles vão para o bloco "destino".
+  excluirGrupoParametro(rec) {
+    const nome = String(rec?.nome || '');
+    const lista = Store.getGruposParametros();
+    if (!lista.some(g => g.nome === nome)) throw new Error('Bloco não encontrado.');
+    if (lista.length === 1) throw new Error('Mantenha pelo menos um bloco.');
+    const params = Formulas.listar().filter(r => (r.grupo || 'Personalizados') === nome);
+    if (params.length) {
+      const destino = String(rec?.destino || '');
+      if (!destino || destino === nome || !lista.some(g => g.nome === destino)) {
+        throw new Error(`O bloco tem ${params.length} parâmetro(s): escolha para qual bloco eles vão.`);
+      }
+      for (const r of params) Store.putFlat('tb_parametros_calculados', { ...r, grupo: destino });
+    }
+    Store._gravarGrupos(lista.filter(g => g.nome !== nome));
+    notifyChanged();
+    return { ok: true, movidos: params.length };
+  },
+
+  getParametrosCalculados() {
+    const lista = Formulas.listar();
+    const { erros } = Formulas.validarConjunto(lista);
+    const grupos = Store.getGruposParametros();
+    return {
+      parametros: lista.map(r => ({
+        ...r,
+        blocos: Formulas.lerBlocos(r.formula),
+        padrao: Formulas.ehPadrao(r.codigo),
+        alterado: Formulas.ehPadrao(r.codigo) && !Formulas.mesmaFormula(r.formula, Formulas.blocosPadrao(r.codigo)),
+        erro: erros[r.codigo] || null,
+      })),
+      grupos,
+      avisos: Formulas.montar().avisos,
+      tiposFaturamento: Store.getTiposFaturamento(),
+      engine: Versionamento.engineAtual(),
+    };
+  },
+
+  // Registro final de um parâmetro (o que vai para o banco), a partir do que a
+  // tela manda. Regra do sistema: código, etapa e "sistema" não mudam.
+  _montarRegistroParametro(rec) {
+    const atual = rec.codigo ? DB.prepare('SELECT * FROM tb_parametros_calculados WHERE codigo = ?').get(rec.codigo) : null;
+    const nome = String(rec.nome || '').trim();
+    if (!nome) throw new Error('Informe o nome do parâmetro.');
+    const blocos = Array.isArray(rec.blocos) ? rec.blocos : Formulas.lerBlocos(rec.formula);
+    if (!blocos || !blocos.length) throw new Error('Monte a fórmula antes de salvar.');
+    const base = {
+      nome,
+      grupo: String(rec.grupo || '').trim() || 'Personalizados',
+      formato: rec.formato || 'number',
+      descricao: rec.descricao ? String(rec.descricao).trim() : null,
+      formula: JSON.stringify(blocos),
+    };
+    if (atual) return { novo: false, reg: { ...atual, ...base } };
+    // Novo: código a partir do nome, sem colidir com variável, parâmetro ou
+    // coluna já existente do resultado.
+    const ocupados = new Set([
+      ...Formulas.listar().map(r => r.codigo),
+      ...Object.values(Formulas.VARIAVEIS).flat().map(v => v.codigo),
+      ...(typeof ANALITICO_COLUMNS !== 'undefined' ? ANALITICO_COLUMNS.map(c => c.key) : []),
+      'referencia', 'operacao', 'site', 'receita_bruta', 'fte_financeiro',
+    ]);
+    let codigo = 'u_' + Formulas.slug(nome);
+    for (let n = 2; ocupados.has(codigo); n++) codigo = `u_${Formulas.slug(nome)}_${n}`;
+    const ordem = (DB.prepare('SELECT MAX(ordem) AS m FROM tb_parametros_calculados').get()?.m || 0) + 1;
+    return { novo: true, reg: { codigo, etapa: 'resultado', sistema: 0, ordem, ...base } };
+  },
+
+  // Valida o conjunto inteiro como ficaria depois de gravar (referências,
+  // ciclos, parâmetros que dependem deste). Lança erro legível.
+  _validarComRegistro(reg, remover = null) {
+    const lista = Formulas.listar().filter(r => r.codigo !== reg?.codigo && r.codigo !== remover);
+    if (reg) lista.push(reg);
+    const { erros } = Formulas.validarConjunto(lista);
+    if (reg && erros[reg.codigo]) throw new Error(erros[reg.codigo]);
+    const outros = Object.entries(erros).filter(([c]) => !reg || c !== reg.codigo);
+    if (outros.length) {
+      const nomes = outros.map(([c, m]) => `${lista.find(x => x.codigo === c)?.nome || c}: ${m}`);
+      throw new Error('Isso quebraria outros parâmetros — ' + nomes.join(' | '));
+    }
+  },
+
+  salvarParametroCalculado(rec) {
+    const { novo, reg } = Store._montarRegistroParametro(rec || {});
+    Store._validarComRegistro(reg);
+    if (novo) Store.postFlat('tb_parametros_calculados', reg);
+    else Store.putFlat('tb_parametros_calculados', reg);
+    return { ok: true, codigo: reg.codigo, engine: Versionamento.engineAtual() };
+  },
+
+  excluirParametroCalculado(codigo) {
+    const atual = DB.prepare('SELECT * FROM tb_parametros_calculados WHERE codigo = ?').get(codigo);
+    if (!atual) throw new Error('Parâmetro não encontrado.');
+    if (Formulas.ehPadrao(codigo)) throw new Error('Regras do sistema não podem ser excluídas — use "Restaurar padrão".');
+    const usam = Formulas.listar().filter(r => r.codigo !== codigo && Formulas.refsDe(r.formula).has(codigo));
+    if (usam.length) throw new Error(`Usado por: ${usam.map(r => r.nome).join(', ')}. Remova a referência antes de excluir.`);
+    Store.deleteFlat('tb_parametros_calculados', { codigo });
+    return { ok: true };
+  },
+
+  restaurarParametroCalculado(codigo) {
+    const p = Formulas.padraoDe(codigo);
+    if (!p) throw new Error('Só regras do sistema têm fórmula padrão.');
+    const atual = DB.prepare('SELECT * FROM tb_parametros_calculados WHERE codigo = ?').get(codigo);
+    const reg = { ...atual, nome: p.nome, formato: p.formato, descricao: p.descricao,
+                  formula: JSON.stringify(Formulas.blocosPadrao(codigo)) };
+    Store._validarComRegistro(reg);
+    Store.putFlat('tb_parametros_calculados', reg);
+    return { ok: true };
+  },
+
+  // Prévia sem gravar: roda o orçamento com a fórmula em edição e compara com
+  // o atual. Devolve totais (Receita, FTE, HC) e as linhas que mais mudam.
+  previaParametroCalculado(rec, ano) {
+    const { novo, reg } = Store._montarRegistroParametro(rec || {});
+    Store._validarComRegistro(reg);
+    const anoN = Number(ano) || Versionamento.anoProjecaoPadrao();
+    const antes = buildComplete(anoN);
+    const depois = Formulas.comSobreposicao({ [reg.codigo]: reg }, () => buildComplete(anoN));
+    const soma = (rows, k) => rows.reduce((s, r) => s + (Number(r[k]) || 0), 0);
+    const totais = ['receita_bruta', 'fte_financeiro', 'hc_dim'].map(k => ({ campo: k, antes: soma(antes, k), depois: soma(depois, k) }));
+    const campo = reg.etapa === 'resultado' ? Formulas.saidaDe(reg.codigo) : 'fte_financeiro';
+    const linhas = depois.map((d, i) => {
+      const a = antes[i] || {};
+      const va = novo ? null : (a[campo] ?? null);
+      const vd = d[campo] ?? null;
+      const dif = (typeof vd === 'number' ? vd : 0) - (typeof va === 'number' ? va : 0);
+      return { operacao: d.operacao, filial: d.site, referencia: d.referencia, antes: va, depois: vd, dif };
+    });
+    const mudaram = linhas.filter(l => !(l.antes === l.depois || (Number.isNaN(l.antes) && Number.isNaN(l.depois))));
+    const amostra = (mudaram.length ? [...mudaram].sort((x, y) => Math.abs(y.dif) - Math.abs(x.dif)) : linhas).slice(0, 8);
+    return { ano: anoN, campo, totais, linhasAlteradas: mudaram.length, linhasTotal: linhas.length, amostra, novo };
+  },
+
   getContexto() { return Versionamento.getContexto(); },
 
   setContexto(ctx) {
@@ -565,7 +798,7 @@ const Store = {
     return {
       versoes: Versionamento.listarVersoes(),
       contexto: Versionamento.getContexto(),
-      engine: Versionamento.ENGINE_VERSAO,
+      engine: Versionamento.engineAtual(),
       anoPadrao: Versionamento.anoProjecaoPadrao(),
       pendentes,
     };

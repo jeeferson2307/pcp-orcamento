@@ -21,6 +21,7 @@ const Fmt = {
     if (format === 'number') return value.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
     if (format === 'integer') return Math.round(value).toLocaleString('pt-BR');
     if (format === 'decimal1') return Number(value).toFixed(1);
+    if (format === 'bool') return value ? 'Sim' : 'Não';
     if (format === 'decimal2') return Number(value).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     return String(value);
   },

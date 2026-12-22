@@ -13,11 +13,10 @@ const NAV = [
   { group: 'Cadastro', items: [
     { id: 'cadastro', label: 'Cadastros (Premissas)', icon: 'clipboard-list' },
   ]},
+  // Filiais, Centro de Custo, Operações, Calendário e Parâmetros calculados
+  // ficam numa tela de cards (CONFIG_ITENS em parametros.js).
   { group: 'Configuração', items: [
-    { id: 'flat:d_filiais', label: 'Filiais / Unidades', icon: 'map-pin' },
-    { id: 'flat:d_centro_custo', label: 'Cadastro Centro de Custo', icon: 'wallet' },
-    { id: 'flat:cadastro_operacoes', label: 'Cadastro Operações', icon: 'building-2' },
-    { id: 'calendario', label: 'Calendário', icon: 'calendar' },
+    { id: 'configuracao', label: 'Configurações', icon: 'settings' },
   ]},
   { group: 'Glossário/Regras', items: [
     { id: 'glossario', label: 'Glossário/Regras', icon: 'book-open' },
@@ -87,6 +86,8 @@ function configurarSidebarRecolhivel() {
 
 function labelForRoute(route) {
   if (route.startsWith('cadastro:')) route = 'cadastro';
+  const cfg = CONFIG_ITENS.find(i => i.id === route);
+  if (cfg) return cfg.label;
   for (const g of NAV) for (const it of g.items) if (it.id === route) return it.label;
   return route;
 }
@@ -96,10 +97,10 @@ async function router() {
   // usados pelo atalho "comparar" da tela de Versoes - a rota em si e so a
   // parte antes do "?".
   const route = (location.hash || '#dashboard').slice(1).split('?')[0];
-  const rotaMenu = route.startsWith('cadastro:') ? 'cadastro' : route;
+  const rotaMenu = route.startsWith('cadastro:') ? 'cadastro' : CONFIG_ROTAS.has(route) ? 'configuracao' : route;
   document.querySelectorAll('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.route === rotaMenu));
   document.getElementById('page-title').textContent = labelForRoute(route);
-  const body = document.getElementById('page-body');
+  let body = document.getElementById('page-body');
   body.innerHTML = '<div class="empty-state">Carregando…</div>';
 
   try {
@@ -107,6 +108,13 @@ async function router() {
     // sql.js) e evita que uma operação/filial recém-criada em outra tela
     // (ex.: Cadastro Operações) só apareça depois de recarregar a página.
     META = await Api.get('/api/meta');
+    // Opções de Configurações abrem com o caminho de volta para os cards.
+    if (CONFIG_ROTAS.has(route)) {
+      body.innerHTML = `<nav class="op-trilha cfg-trilha"><a href="#configuracao">${Icon('arrow-left', { size: 14 })} Configurações</a></nav><div class="cfg-sub"></div>`;
+      body = body.querySelector('.cfg-sub');
+    }
+    if (route === 'configuracao') return renderConfiguracoesPage(body, META);
+    if (route === 'parametros') return renderParametrosPage(body, META);
     if (route === 'dashboard') return renderDashboardPage(body, META);
     if (route === 'dashboard:analitico') return renderAnaliticoPage(body, META);
     if (route === 'calendario') return renderCalendarioPage(body, META);

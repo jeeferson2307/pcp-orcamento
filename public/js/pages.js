@@ -467,8 +467,15 @@ const ANALITICO_COLUMNS = [
   { key: 'receita_bruta', label: 'Receita Bruta', format: 'currency' },
 ];
 
-function analiticoRowToDisplay(r) {
-  return ANALITICO_COLUMNS.map(c => c.format === 'mes' ? Fmt.mes(r[c.key]) : Fmt.display(r[c.key], c.format));
+// Colunas fixas + uma por parâmetro calculado criado pelo usuário
+// (Configurações › Parâmetros calculados).
+function colunasAnalitico(meta) {
+  const extras = ((meta && meta.parametrosPersonalizados) || []).map(p => ({ key: p.codigo, label: p.nome, format: p.formato || 'number' }));
+  return [...ANALITICO_COLUMNS, ...extras];
+}
+
+function analiticoRowToDisplay(r, colunas = ANALITICO_COLUMNS) {
+  return colunas.map(c => c.format === 'mes' ? Fmt.mes(r[c.key]) : Fmt.display(r[c.key], c.format));
 }
 
 // Últimos filtros aplicados no Analítico — mesmo padrão de persistência do
@@ -481,6 +488,7 @@ const analiticoFilterState = {
 
 async function renderAnaliticoPage(container, meta) {
   const fs = analiticoFilterState;
+  const COLS = colunasAnalitico(meta);
 
   container.innerHTML = `
     <div class="filter-grid">
@@ -541,18 +549,18 @@ async function renderAnaliticoPage(container, meta) {
   function draw() {
     const busca = document.getElementById('a-busca').value.trim().toLowerCase();
     filtered = !busca ? rows : rows.filter(r =>
-      ANALITICO_COLUMNS.some(c => String(r[c.key] ?? '').toLowerCase().includes(busca)));
+      COLS.some(c => String(r[c.key] ?? '').toLowerCase().includes(busca)));
     document.getElementById('a-count').textContent = `${filtered.length} linha(s)`;
 
     const tbl = document.getElementById('tbl-analitico');
-    tbl.innerHTML = `<thead><tr>${ANALITICO_COLUMNS.map(c => `<th>${escapeHtml(c.label)}</th>`).join('')}</tr></thead>`;
+    tbl.innerHTML = `<thead><tr>${COLS.map(c => `<th>${escapeHtml(c.label)}</th>`).join('')}</tr></thead>`;
     const tbody = document.createElement('tbody');
     if (filtered.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="${ANALITICO_COLUMNS.length}"><div class="empty-state">Nenhuma linha encontrada.</div></td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="${COLS.length}"><div class="empty-state">Nenhuma linha encontrada.</div></td></tr>`;
     }
     for (const r of filtered) {
       const tr = document.createElement('tr');
-      tr.innerHTML = analiticoRowToDisplay(r).map(v => `<td>${escapeHtml(v)}</td>`).join('');
+      tr.innerHTML = analiticoRowToDisplay(r, COLS).map(v => `<td>${escapeHtml(v)}</td>`).join('');
       tbody.appendChild(tr);
     }
     tbl.appendChild(tbody);
@@ -576,7 +584,7 @@ async function renderAnaliticoPage(container, meta) {
   }
 
   function exportar(formato) {
-    const aaData = [ANALITICO_COLUMNS.map(c => c.label), ...filtered.map(analiticoRowToDisplay)];
+    const aaData = [COLS.map(c => c.label), ...filtered.map(r => analiticoRowToDisplay(r, COLS))];
     const anoLabel = fs.ano.length ? fs.ano.join('-') : 'todos';
     if (formato === 'csv') ExportUtil.downloadCsv(`analitico_${anoLabel}.csv`, aaData);
     else ExportUtil.downloadXlsx(`analitico_${anoLabel}.xlsx`, aaData, 'Analítico');
@@ -668,6 +676,9 @@ function renderGlossarioPage(container) {
         (Volume, TMA, HC Contratado, Absenteísmo, Turnover...) na Receita Bruta e no HC/FTE que aparecem
         no Painel Gerencial e no Analítico. Não é preciso entender tudo de uma vez — use o índice abaixo
         para ir direto ao ponto que interessa.</p>
+        <p class="small">As fórmulas descritas aqui são as <strong>regras padrão</strong>. Todas podem ser vistas e
+        alteradas em <a href="#parametros">Configurações › Parâmetros calculados</a>, que também mostra
+        quais foram alteradas.</p>
         <div class="glossario-toc">
           <a href="#" data-target="glo-pipeline">1. Pipeline de cálculo</a>
           <a href="#" data-target="glo-projecao">2. Mês-base e projeção do Forecast</a>

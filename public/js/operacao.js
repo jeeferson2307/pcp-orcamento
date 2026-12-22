@@ -248,7 +248,7 @@ const OP_CAMPOS_DIMENS = [
 ];
 
 const OP_CAMPOS_FAT = [
-  { key: 'tipo_faturamento', label: 'Tipo de faturamento', format: 'select', options: ['TEMPO LOGADO', 'POSIÇÃO', 'MINUTAGEM', 'EVENTO'], ajuda: 'Define a fórmula da receita.' },
+  { key: 'tipo_faturamento', label: 'Tipo de faturamento', format: 'select', get options() { return tiposFaturamentoAtuais(); }, ajuda: 'Define a fórmula da receita (Configurações › Parâmetros calculados).' },
   { key: 'unitario_g3', label: 'Unitário G3', format: 'currency', unidade: 'R$', ajuda: 'Preço unitário.' },
   { key: 'abandono', label: 'Abandono', format: 'percent', decimals: 2, ajuda: 'Descontado do volume faturado (Minutagem).' },
   { key: 'shortcalls', label: 'Shortcalls', format: 'percent', decimals: 2, ajuda: 'Descontado do volume faturado (Minutagem).' },

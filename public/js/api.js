@@ -24,6 +24,8 @@ const Api = {
         if (method === 'POST') result = Store.limparForaDoCadastro();
       } else if (path === '/api/projecao') {
         result = Store.getProjecao(q.ano);
+      } else if (path === '/api/base-distribuicao') {
+        result = Store.getBaseDistribuicao(q.ano);
       } else if (path === '/api/projecao-sem-ajuste') {
         result = Store.getProjecaoSemAjuste(q.ano);
       } else if ((m = path.match(/^\/api\/flat\/([^/]+)$/))) {
@@ -34,6 +36,21 @@ const Api = {
       } else if ((m = path.match(/^\/api\/parametro\/([^/]+)$/))) {
         if (method === 'GET') result = { valor: Store.getParametro(m[1], q.default != null ? Number(q.default) : null) };
         else if (method === 'PUT') result = Store.setParametro(m[1], body.valor);
+      } else if (path === '/api/parametros-calculados') {
+        if (method === 'GET') result = Store.getParametrosCalculados();
+        else if (method === 'PUT') result = Store.salvarParametroCalculado(body);
+        else if (method === 'DELETE') result = Store.excluirParametroCalculado(body.codigo);
+      } else if (path === '/api/parametros-calculados/restaurar') {
+        if (method === 'POST') result = Store.restaurarParametroCalculado(body.codigo);
+      } else if (path === '/api/parametros-calculados/previa') {
+        if (method === 'POST') result = Store.previaParametroCalculado(body.registro, body.ano);
+      } else if (path === '/api/parametros-calculados/grupos') {
+        if (method === 'GET') result = Store.getGruposParametros();
+        else if (method === 'PUT') result = Store.salvarGrupoParametro(body);
+        else if (method === 'DELETE') result = Store.excluirGrupoParametro(body);
+      } else if (path === '/api/tipos-faturamento') {
+        if (method === 'GET') result = Store.getTiposFaturamento();
+        else if (method === 'PUT') result = Store.setTiposFaturamento(body.tipos);
       } else if (path === '/api/anotacao') {
         if (method === 'GET') result = Store.getAnotacao('geral');
         else if (method === 'PUT') result = Store.setAnotacao('geral', body.texto);

@@ -56,4 +56,21 @@ const FLAT_TABLES = {
   tb_premissas_dimens: { pk: ['referencia', 'tipo_dimens', 'nom_operacao'], label: 'Premissas de Dimensionamento' },
   tb_unitarios: { pk: ['filial', 'operacao'], label: 'Unitários de Faturamento' },
   tb_ajuste_premissas: { pk: ['referencia', 'nom_operacao'], label: 'Ajuste de Premissas' },
+  // Fórmulas do motor (Configurações › Parâmetros calculados). Gravadas pelo
+  // CRUD genérico para entrar no Histórico de Alterações e nas Versões.
+  tb_parametros_calculados: {
+    pk: ['codigo'],
+    label: 'Parâmetros calculados',
+    fields: [
+      { key: 'codigo', label: 'Código', type: 'text' },
+      { key: 'nome', label: 'Nome', type: 'text' },
+      { key: 'grupo', label: 'Grupo', type: 'text' },
+      { key: 'etapa', label: 'Etapa', type: 'text' },
+      { key: 'formato', label: 'Formato', type: 'text' },
+      { key: 'descricao', label: 'Descrição', type: 'text' },
+      { key: 'formula', label: 'Fórmula', type: 'text' },
+      { key: 'ordem', label: 'Ordem', type: 'number' },
+      { key: 'sistema', label: 'Regra do sistema', type: 'number' },
+    ],
+  },
 };

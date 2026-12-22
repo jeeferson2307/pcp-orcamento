@@ -74,6 +74,8 @@ function impressaoDigitalDoMotor() {
       TEMPO_LOGADO, POSICAO, MINUTAGEM_T, EVENTO,
       roundUp, keyDist, mapByKey, buildCarryForwardLookup,
       buildForecast, buildComplete, buildFinal,
+      // avaliador de fórmulas e regras padrão (formulas.js)
+      criarFormulas,
     };
   } catch (_) {
     return 'desconhecido';
@@ -89,6 +91,15 @@ function impressaoDigitalDoMotor() {
 }
 
 const ENGINE_VERSAO = impressaoDigitalDoMotor();
+
+// Identificador do motor NESTE momento: o hash do código mais, quando alguma
+// regra padrão de Parâmetros calculados foi alterada, o hash dessas fórmulas.
+// Sem alteração fica igual a ENGINE_VERSAO.
+function engineAtual() {
+  let alteradas = '';
+  try { alteradas = Formulas.assinaturaAlteracoes(); } catch (_) { /* banco sem a tabela */ }
+  return alteradas ? `${ENGINE_VERSAO}·f${hashFnv1a(alteradas)}` : ENGINE_VERSAO;
+}
 
 // Colunas do resultado congeladas por versão: o recorte do Analítico que a
 // tela de Comparativo precisa, não as ~60 colunas inteiras (seriam 0,33 MB
@@ -128,6 +139,7 @@ const FORMATO_CAMPOS_FLAT = {
   tb_ajuste_premissas: { ajuste_volume: 'percent', ajuste_tma: 'percent', ajuste_pausa: 'percent' },
   tb_unitarios: { unitario_g3: 'currency', abandono: 'percent', shortcalls: 'percent', tipo_faturamento: 'texto' },
   tb_parametros: { valor: 'number' },
+  tb_parametros_calculados: { formula: 'formula', ordem: 'number', sistema: 'number' },
 };
 
 const ROTULO_CAMPOS = {
@@ -147,6 +159,7 @@ const ROTULO_TABELAS = {
   cadastro_operacoes: 'Cadastro Operações',
   d_filiais: 'Filiais / Unidades',
   tb_parametros: 'Parâmetros',
+  tb_parametros_calculados: 'Parâmetros calculados',
 };
 
 const Versionamento = (() => {
@@ -432,7 +445,7 @@ const Versionamento = (() => {
     const anoProj = ano || anoProjecaoPadrao();
     DB.prepare(`INSERT INTO tb_versoes (nome, descricao, criado_em, criado_por, ultima_alteracao_id, ano_projecao, engine_versao)
                 VALUES (?,?,?,?,?,?,?)`)
-      .run(nome.trim(), descricao || null, agora(), ctx.autor || null, corte, anoProj, ENGINE_VERSAO);
+      .run(nome.trim(), descricao || null, agora(), ctx.autor || null, corte, anoProj, engineAtual());
     const id = DB.prepare('SELECT MAX(id) AS id FROM tb_versoes').get().id;
     // carimba no log tudo que ainda estava solto
     DB.prepare('UPDATE tb_alteracoes SET versao_id = ? WHERE versao_id IS NULL AND id <= ?').run(id, corte);
@@ -529,6 +542,9 @@ const Versionamento = (() => {
   function resultadoRecalculado(versaoId) {
     const v = getVersao(versaoId);
     if (!v) throw new Error('Versão não encontrada.');
+    // "Motor atual" inclui as fórmulas de Parâmetros calculados de hoje: o
+    // desfazer abaixo voltaria também as fórmulas, então elas são repostas.
+    const formulasHoje = Formulas.listar();
     const clone = Engine.cloneAtual();
     const original = window.DB;
     const registrandoAntes = registrando;
@@ -536,6 +552,11 @@ const Versionamento = (() => {
     registrando = false;
     try {
       desfazerAposCorte(v.ultima_alteracao_id, { logar: false });
+      Formulas.garantirTabela();
+      DB.exec('DELETE FROM tb_parametros_calculados');
+      const ins = DB.prepare(`INSERT INTO tb_parametros_calculados (codigo, nome, grupo, etapa, formato, descricao, formula, ordem, sistema)
+                              VALUES (?,?,?,?,?,?,?,?,?)`);
+      for (const r of formulasHoje) ins.run(r.codigo, r.nome, r.grupo, r.etapa, r.formato, r.descricao, r.formula, r.ordem, r.sistema);
       return agregarResultado(buildFinal(v.ano_projecao || anoProjecaoPadrao(), { apenasComCusto: true }));
     } finally {
       window.DB = original;
@@ -749,6 +770,6 @@ const Versionamento = (() => {
     comparar, AGRUPAMENTOS, INDICADORES: INDICADORES_COMPARATIVO,
     // metadados para as telas
     formatoDe, rotuloTabela, rotuloCampo, pkDe, serializarChave,
-    ENGINE_VERSAO,
+    ENGINE_VERSAO, engineAtual,
   };
 })();

@@ -206,7 +206,33 @@ passar o mouse) e a escolha fica salva no navegador.
 
   Os percentuais são digitados e mostrados em pontos percentuais (8,5 =
   8,5%). Aceita vírgula ou ponto decimal e separador de milhar ("27.459").
-- **Guia Configuração**
+- **Guia Configuração** — o menu tem um item só, **Configurações**, que abre
+  uma tela de cards: Filiais/Unidades, Cadastro Centro de Custo, Cadastro
+  Operações, Calendário e Parâmetros calculados. Cada opção abre com o link
+  de volta para os cards.
+  - **Parâmetros calculados** — as fórmulas do motor de cálculo, que antes
+    eram fixas no código, organizadas em grupos (Volume, Produtividade, HC,
+    Contratações, Faturamento, Infraestrutura). Cada fórmula é montada num
+    **montador visual**: o usuário clica em variáveis, parâmetros, operadores,
+    funções (SE, E, OU, NÃO, MÍNIMO, MÁXIMO, ARRED, ARRED.CIMA, ABS, SEERRO) e
+    valores, sem digitar código. A tela valida enquanto se monta (parêntese,
+    argumento faltando, referência circular) e mostra a **prévia do impacto**
+    (Receita, FTE e HC do ano, e as linhas que mais mudam) antes de salvar.
+    - Ao salvar, o motor usa a fórmula nova na hora, em todo o sistema.
+    - As regras do sistema podem ser alteradas e têm **Restaurar padrão**;
+      não podem ser excluídas.
+    - **Novo parâmetro** cria um campo calculado próprio (etapa Resultado), que
+      vira uma coluna no fim do Analítico e pode ser usado em outras fórmulas.
+    - **Tipos de faturamento** (Tempo Logado, Posição, Minutagem, Evento...)
+      também são configuráveis ali; um tipo novo precisa de regra nas
+      fórmulas que usam o Tipo de faturamento.
+    - As fórmulas ficam em `tb_parametros_calculados` e são gravadas pelo
+      mesmo caminho dos cadastros: entram no Histórico de Alterações e voltam
+      junto ao restaurar uma versão. Alterar uma regra padrão acrescenta
+      `·f<hash>` ao identificador do motor, para o Comparativo saber que a
+      fórmula mudou.
+    - As regras padrão reproduzem o motor anterior bit a bit (testado campo a
+      campo em todas as linhas de 2026 e 2027).
   - **Cadastro Centro de Custo** — a dimensão de centro de custo: Código
     Empresa, Código Filial, Código Centro de Custo, Descrição, Cliente,
     UN DRE, Diretoria, Gerente, Responsável PCP e Responsável FP&A.
@@ -357,6 +383,11 @@ as tabelas de versionamento são criadas automaticamente e nasce o marco
   para reaproveitar a lógica de cálculo sem reescrever.
 - **`js/filestore.js`** — abrir/criar/salvar o banco como arquivo real no
   disco (File System Access API), com fallback via IndexedDB + download.
+- **`js/formulas.js`** — Parâmetros calculados: as regras padrão do motor,
+  o avaliador das fórmulas (blocos → árvore → funções, sem `eval`), validação
+  de referências e ciclos, e a ordem de cálculo de cada etapa (mês real,
+  projeção, resultado). `js/parametros.js` tem a tela de Configurações e o
+  montador visual.
 - **`js/calendario.js` + `js/calc.js`** — motor de cálculo: réplica fiel do
   pipeline `TB_PREMISSAS_DIMENS → FORECAST → COMPLETO → FINAL` das queries
   originais do Power Query (extraídas via automação COM do Excel). Validado

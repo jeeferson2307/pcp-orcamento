@@ -696,7 +696,8 @@ async function renderDimensDetail(container, operacao) {
 // Cadastro Premissas Receita: combo de indicadores — Unitário de Faturamento
 // (fixo por filial, sem mês) + CPRB / Reajuste / Receita Bodyshop (mensais).
 // ---------------------------------------------------------------
-const FAT_TIPOS = ['TEMPO LOGADO', 'POSIÇÃO', 'MINUTAGEM', 'EVENTO'];
+// Tipos de faturamento: lista configurável (Configurações › Parâmetros calculados).
+const FAT_TIPOS_PADRAO = ['TEMPO LOGADO', 'POSIÇÃO', 'MINUTAGEM', 'EVENTO'];
 const UNITARIO_FIELDS = [
   { key: 'unitario_g3', label: 'Unitário G3', format: 'currency' },
   { key: 'abandono', label: 'Abandono', format: 'percent' },
@@ -785,7 +786,7 @@ async function renderUnitariosTable(host, operacao, filiais) {
           <label class="field-label">Tipo Faturamento
             <select class="field-input" data-key="tipo_faturamento">
               <option value="">—</option>
-              ${FAT_TIPOS.map(t => `<option value="${t}" ${rec.tipo_faturamento === t ? 'selected' : ''}>${t}</option>`).join('')}
+              ${tiposFaturamentoAtuais().map(t => `<option value="${t}" ${rec.tipo_faturamento === t ? 'selected' : ''}>${t}</option>`).join('')}
             </select>
           </label>
         </div>
@@ -1504,7 +1505,7 @@ function parseReceitaTemplate(text, filiais) {
       else rec[uf.key] = value;
     });
     const tipoFat = csvCell(row, 1 + UNITARIO_FIELDS.length);
-    if (tipoFat && !FAT_TIPOS.includes(tipoFat)) errors.push(`UNITARIOS · linha ${lineNo}: Tipo Faturamento "${tipoFat}" inválido (use um destes: ${FAT_TIPOS.join(', ')}).`);
+    if (tipoFat && !tiposFaturamentoAtuais().includes(tipoFat)) errors.push(`UNITARIOS · linha ${lineNo}: Tipo Faturamento "${tipoFat}" inválido (use um destes: ${tiposFaturamentoAtuais().join(', ')}).`);
     else rec.tipo_faturamento = tipoFat || null;
     unitarios.push(rec);
   });
