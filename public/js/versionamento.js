@@ -242,9 +242,22 @@ const Versionamento = (() => {
     else DB.prepare('INSERT INTO tb_config (chave, texto) VALUES (?, ?)').run(chave, texto);
   }
 
+  // O contexto é de cada pessoa (fica neste navegador), não do arquivo: com o
+  // banco compartilhado na rede, guardar só no arquivo faria todo mundo herdar
+  // o nome de quem mexeu por último. O tb_config continua sendo gravado e é o
+  // valor inicial de quem ainda não tem contexto neste navegador.
+  function contextoLocal() {
+    try { return JSON.parse(localStorage.getItem('pcp.contexto') || 'null'); } catch { return null; }
+  }
+
   function getContexto() {
     if (!contexto) {
-      contexto = {
+      const loc = contextoLocal();
+      contexto = loc ? {
+        autor: loc.autor || '',
+        solicitante: loc.solicitante || '',
+        motivo: loc.motivo || '',
+      } : {
         autor: lerConfig('autor') || '',
         solicitante: lerConfig('solicitante') || '',
         motivo: lerConfig('motivo') || '',
@@ -262,6 +275,7 @@ const Versionamento = (() => {
     gravarConfig('autor', contexto.autor);
     gravarConfig('solicitante', contexto.solicitante);
     gravarConfig('motivo', contexto.motivo);
+    try { localStorage.setItem('pcp.contexto', JSON.stringify(contexto)); } catch { /* sem localStorage */ }
     return { ...contexto };
   }
 

@@ -1257,3 +1257,16 @@ table.ps-grid.ps-grid-vig { width: auto; min-width: 0; }
 .dm-vig-info { color: var(--text-muted); }
 .op-chip-fora { background: repeating-linear-gradient(135deg, var(--surface-alt) 0 4px, rgba(92, 100, 120, .14) 4px 6px); color: var(--text-muted); }
 .op-proj-grid .fora { opacity: .55; background-image: repeating-linear-gradient(135deg, transparent 0 5px, rgba(92, 100, 120, .14) 5px 7px); }
+
+/* Arquivo compartilhado: botão Editando / Somente leitura e aviso. */
+.modo-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600; }
+.modo-btn.modo-edicao { background: color-mix(in srgb, var(--success, #16a34a) 12%, var(--surface)); border-color: color-mix(in srgb, var(--success, #16a34a) 45%, var(--border)); color: var(--success-strong, #15803d); }
+.modo-btn.modo-leitura { background: color-mix(in srgb, #d97706 12%, var(--surface)); border-color: color-mix(in srgb, #d97706 45%, var(--border)); color: #b45309; }
+.edicao-aviso { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-3) var(--sp-6);
+  background: color-mix(in srgb, #d97706 9%, var(--surface)); border-bottom: 1px solid color-mix(in srgb, #d97706 35%, var(--border)); font-size: 13px; }
+.edicao-aviso[hidden] { display: none; }
+.edicao-aviso .ea-icone { color: #b45309; display: inline-flex; }
+.edicao-aviso .ea-msg { flex: 1 1 420px; line-height: 1.45; }
+.edicao-aviso .ea-acoes { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+.edicao-aviso.erro { background: color-mix(in srgb, var(--danger, #dc2626) 9%, var(--surface)); border-bottom-color: color-mix(in srgb, var(--danger, #dc2626) 40%, var(--border)); }
+.edicao-aviso.erro .ea-icone { color: var(--danger-strong, #b91c1c); }

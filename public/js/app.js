@@ -139,8 +139,12 @@ async function startApp() {
   document.getElementById('app-root').style.display = '';
   buildNav();
   META = await Api.get('/api/meta');
-  await garantirVersaoInicial();
-  await limparForaDoCadastro();
+  // Em modo leitura não há o que gravar: quem estiver editando faz essa manutenção.
+  if (!FileStore.somenteLeitura()) {
+    await garantirVersaoInicial();
+    await limparForaDoCadastro();
+  }
+  desenharModoArquivo();
   const brandFileEl = document.getElementById('brand-file');
   const brandFileText = FileStore.currentFilePath() || FileStore.currentFileName() || '(salvo neste navegador)';
   brandFileEl.textContent = brandFileText;
@@ -153,11 +157,24 @@ async function startApp() {
   document.getElementById('btn-download-backup').onclick = () => FileStore.downloadBackup('dimensionamento.sqlite');
   document.getElementById('btn-switch-file').onclick = async () => {
     if (!confirm('Trocar de arquivo? As alterações não salvas no arquivo atual serão perdidas.')) return;
+    try { await FileStore.liberarEdicao(); } catch (e) { console.warn('Não foi possível liberar a edição:', e); }
     FileStore.forget();
+    desenharModoArquivo();
     document.getElementById('app-root').style.display = 'none';
     document.getElementById('launcher').style.display = '';
   };
   document.getElementById('btn-publicar').onclick = openPublishModal;
+  document.getElementById('btn-modo').onclick = async () => {
+    const st = FileStore.estado();
+    if (st.modo === 'edicao') {
+      const pend = window.planilhaPendente && window.planilhaPendente();
+      if (!confirm('Liberar a edição deste arquivo?\n\nO que já foi salvo continua gravado e outra pessoa poderá editar. Você continua vendo os dados em modo leitura.'
+        + (pend ? '\n\nAtenção: há alterações nesta tela que ainda não foram salvas e serão perdidas.' : ''))) return;
+      try { await FileStore.liberarEdicao(); toast('Edição liberada.'); } catch (e) { toast('Erro ao liberar: ' + e.message, true); }
+    } else if (st.modo === 'leitura') {
+      await tentarEditar();
+    }
+  };
   document.getElementById('btn-contexto').onclick = openContextoModal;
   await refreshContextoButton();
   document.getElementById('mobile-nav-toggle').onclick = () => document.body.classList.toggle('nav-open');
@@ -169,6 +186,94 @@ async function startApp() {
 
   setupAnotacoesButton();
 }
+
+// ---------------------------------------------------------------
+// Arquivo compartilhado na rede: uma pessoa edita por vez (ver filestore.js).
+// Botão "Editando / Somente leitura" no topo e aviso logo abaixo dele.
+// ---------------------------------------------------------------
+function fmtDataHora(iso) {
+  const d = new Date(iso);
+  return isNaN(d) ? '—' : d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+async function recarregarArquivo(opts) {
+  try {
+    const st = await FileStore.recarregar(opts);
+    META = await Api.get('/api/meta');
+    await refreshContextoButton();
+    router();
+    return st;
+  } catch (e) {
+    toast('Erro ao ler o arquivo: ' + e.message, true);
+    return FileStore.estado();
+  }
+}
+
+async function tentarEditar() {
+  const st = await recarregarArquivo({ editar: true });
+  if (st.modo === 'edicao') toast('Pronto: você está editando o arquivo (dados atualizados).');
+  else if (st.trava) toast(`${st.trava.usuario || 'Outra pessoa'} ainda está editando este arquivo.`, true);
+}
+
+function desenharModoArquivo(st = FileStore.estado()) {
+  const btn = document.getElementById('btn-modo');
+  const aviso = document.getElementById('edicao-aviso');
+  if (!btn || !aviso) return;
+  document.body.classList.toggle('somente-leitura', st.modo === 'leitura');
+  if (!st.modo) { btn.hidden = true; aviso.hidden = true; return; }
+  btn.hidden = false;
+  if (st.modo === 'edicao') {
+    btn.className = 'modo-btn modo-edicao';
+    btn.innerHTML = Icon('pencil') + '<span>Editando</span>';
+    btn.title = 'Você está com a edição deste arquivo: quem abrir o mesmo arquivo entra só para leitura.\n\nClique para liberar a edição.';
+    aviso.hidden = true;
+    aviso.innerHTML = '';
+    return;
+  }
+  btn.className = 'modo-btn modo-leitura';
+  btn.innerHTML = Icon('lock') + '<span>Somente leitura</span>';
+  btn.title = 'Clique para atualizar os dados e tentar editar.';
+  const quem = (nome) => escapeHtml(nome || 'Outra pessoa (sem nome definido)');
+  let msg, botoes;
+  if (st.conflito) {
+    aviso.className = 'edicao-aviso erro';
+    msg = `<strong>Suas últimas alterações não foram gravadas no arquivo.</strong> ${quem(st.conflito.usuario)} gravou o arquivo em ${fmtDataHora(st.conflito.em)} enquanto você editava. Baixe uma cópia com as suas alterações antes de atualizar.`;
+    botoes = `<button type="button" id="ea-baixar">${Icon('download')} Baixar minhas alterações</button>
+      <button type="button" class="primary" id="ea-atualizar">${Icon('refresh-cw')} Atualizar dados</button>`;
+  } else if (st.trava) {
+    aviso.className = 'edicao-aviso';
+    msg = `<strong>Somente leitura.</strong> ${quem(st.trava.usuario)} está editando este arquivo desde ${fmtDataHora(st.trava.desde)} (última atividade ${fmtDataHora(st.trava.batida)}). Você vê os dados de quando abriu; use <em>Atualizar dados</em> para ver as alterações mais recentes.`;
+    botoes = `<button type="button" id="ea-atualizar">${Icon('refresh-cw')} Atualizar dados</button>
+      <button type="button" id="ea-assumir">Assumir edição</button>
+      <button type="button" class="primary" id="ea-editar">${Icon('pencil')} Tentar editar</button>`;
+  } else {
+    aviso.className = 'edicao-aviso';
+    msg = '<strong>Somente leitura.</strong> A edição deste arquivo está livre.';
+    botoes = `<button type="button" id="ea-atualizar">${Icon('refresh-cw')} Atualizar dados</button>
+      <button type="button" class="primary" id="ea-editar">${Icon('pencil')} Editar</button>`;
+  }
+  aviso.innerHTML = `<span class="ea-icone">${Icon(st.conflito ? 'circle-alert' : 'lock')}</span><div class="ea-msg">${msg}</div><div class="ea-acoes">${botoes}</div>`;
+  aviso.hidden = false;
+  const on = (id, fn) => { const el = aviso.querySelector('#' + id); if (el) el.onclick = fn; };
+  on('ea-baixar', () => {
+    const d = new Date();
+    const carimbo = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}_${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
+    FileStore.downloadBackup(`minhas_alteracoes_${carimbo}.sqlite`);
+  });
+  on('ea-atualizar', async () => {
+    if (st.conflito && !confirm('Atualizar com a versão do arquivo? As suas alterações que não foram gravadas saem desta tela (baixe a cópia antes, se precisar delas).')) return;
+    await recarregarArquivo({});
+    toast('Dados atualizados com a versão do arquivo.');
+  });
+  on('ea-editar', tentarEditar);
+  on('ea-assumir', async () => {
+    const nome = st.trava && st.trava.usuario ? st.trava.usuario : 'a outra pessoa';
+    if (!confirm(`Assumir a edição no lugar de ${nome}?\n\nUse só se essa pessoa já saiu do sistema ou concordou. Se ela ainda estiver editando, o que ela não tiver salvo não entra no arquivo (o sistema dela vai avisar e passar para leitura).`)) return;
+    const r = await recarregarArquivo({ forcar: true });
+    if (r.modo === 'edicao') toast('Você assumiu a edição do arquivo.');
+  });
+}
+window.addEventListener('pcp:modo-arquivo', (e) => desenharModoArquivo(e.detail));
 
 // Primeira abertura depois do versionamento entrar no ar: cria o marco
 // "Estado inicial" com o corte no início do log (que ainda está vazio), para

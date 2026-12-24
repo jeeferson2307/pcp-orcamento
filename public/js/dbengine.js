@@ -261,5 +261,13 @@ const Engine = (() => {
       const clone = new SQL.Database(sqljsDb.export());
       return { api: montarApi(clone), close: () => clone.close() };
     },
+
+    // Abre outro arquivo .sqlite só para consulta, sem trocar o banco em uso
+    // (usado para ler quem está com a trava de edição). Quem chama DEVE dar close().
+    async abrirTemporario(bytes) {
+      await ensureSql();
+      const raw = new SQL.Database(bytes);
+      return { ...montarApi(raw), close: () => raw.close() };
+    },
   };
 })();

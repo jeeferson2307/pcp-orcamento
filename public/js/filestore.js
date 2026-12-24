@@ -122,16 +122,202 @@ const FileStore = (() => {
     el.classList.toggle('error', !!isError);
   }
 
+  function limparStatus() {
+    const el = document.getElementById('save-status');
+    if (el) { el.innerHTML = ''; el.classList.remove('error'); }
+  }
+
   async function writeToHandle(handle, bytes) {
     const writable = await handle.createWritable();
     await writable.write(bytes);
     await writable.close();
   }
 
+  // ---------------------------------------------------------------
+  // Arquivo compartilhado (unidade de rede): uma pessoa edita por vez.
+  //
+  // O banco inteiro vive na memória do navegador e é regravado inteiro a cada
+  // salvamento — se duas pessoas editassem juntas, quem salvasse por último
+  // apagaria o trabalho da outra. Por isso:
+  //  1. Trava de edição gravada DENTRO do próprio banco (tb_trava_edicao):
+  //     quem abre e encontra a trava de outra pessoa entra só para leitura.
+  //     Quem edita renova a trava ("batida") a cada salvamento e a cada
+  //     BATIDA_MS; trava sem batida há ABANDONO_MS conta como abandonada.
+  //  2. Gravação condicional: antes de gravar, confere se o arquivo ainda é o
+  //     mesmo que lemos/gravamos por último (data de modificação + tamanho).
+  //     Se outra pessoa gravou no meio, não sobrescreve: guarda as alterações
+  //     neste navegador, passa para leitura e avisa (tratarConflito).
+  // A trava não usa um arquivo ao lado do banco porque o navegador só dá
+  // acesso ao arquivo escolhido, não à pasta.
+  // ---------------------------------------------------------------
+  const BATIDA_MS = 3 * 60 * 1000;
+  const ABANDONO_MS = 10 * 60 * 1000;
+  const sessao = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  let modo = null;          // null (sem arquivo), 'edicao' ou 'leitura'
+  let assinatura = null;    // { mod, size } do arquivo como lido/gravado por nós
+  let travaAlheia = null;   // trava de outra pessoa (modo leitura)
+  let conflito = null;      // { usuario, em } quando outra pessoa gravou durante a nossa edição
+  let batidaTimer = null;
+  let suspenso = false;     // abrindo/recarregando: não grava nada ainda
+  let fila = Promise.resolve();
+
+  function enfileirar(fn) {
+    fila = fila.catch(() => {}).then(fn);
+    return fila;
+  }
+
+  function navegadorId() {
+    try {
+      let id = localStorage.getItem('pcp.navegador');
+      if (!id) { id = Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem('pcp.navegador', id); }
+      return id;
+    } catch { return sessao; }
+  }
+
+  function usuarioAtual() {
+    try {
+      const c = typeof Versionamento !== 'undefined' && Versionamento.getContexto();
+      if (c && c.autor && c.autor.trim()) return c.autor.trim();
+    } catch { /* banco ainda não aberto */ }
+    return '';
+  }
+
+  function garantirTabelaTrava() {
+    DB.exec('CREATE TABLE IF NOT EXISTS tb_trava_edicao (id INTEGER PRIMARY KEY CHECK (id = 1), sessao TEXT, navegador TEXT, usuario TEXT, desde TEXT, batida TEXT)');
+  }
+  function lerTrava() {
+    garantirTabelaTrava();
+    return DB.prepare('SELECT * FROM tb_trava_edicao WHERE id = 1').get() || null;
+  }
+  function gravarTrava(t) {
+    garantirTabelaTrava();
+    if (!t) { DB.prepare('DELETE FROM tb_trava_edicao WHERE id = 1').run(); return; }
+    DB.prepare('INSERT OR REPLACE INTO tb_trava_edicao (id, sessao, navegador, usuario, desde, batida) VALUES (1, ?, ?, ?, ?, ?)')
+      .run(t.sessao, t.navegador, t.usuario || '', t.desde, t.batida);
+  }
+  function travaAtiva(t) {
+    if (!t || !t.sessao || !t.batida) return false;
+    const idade = Date.now() - Date.parse(t.batida);
+    return Number.isFinite(idade) && idade < ABANDONO_MS;
+  }
+  function renovarTrava() {
+    const t = lerTrava();
+    const agora = new Date().toISOString();
+    gravarTrava({
+      sessao, navegador: navegadorId(), usuario: usuarioAtual(),
+      desde: t && t.sessao === sessao ? t.desde : agora, batida: agora,
+    });
+  }
+
+  function emitir() {
+    window.dispatchEvent(new CustomEvent('pcp:modo-arquivo', { detail: estado() }));
+  }
+  function estado() {
+    return { modo, trava: travaAlheia, conflito, arquivo: fileHandle ? fileHandle.name : null };
+  }
+
+  function pararBatida() { clearInterval(batidaTimer); batidaTimer = null; }
+  function iniciarBatida() {
+    pararBatida();
+    batidaTimer = setInterval(() => { if (modo === 'edicao' && !saveTimer) enfileirar(salvarAgora); }, BATIDA_MS);
+  }
+
+  // Grava só se o arquivo no disco ainda é o que conhecemos.
+  async function gravarArquivo(bytes) {
+    const atual = await fileHandle.getFile();
+    if (assinatura && (atual.lastModified !== assinatura.mod || atual.size !== assinatura.size)) {
+      const err = new Error('O arquivo foi alterado por outra pessoa.');
+      err.conflito = true;
+      err.file = atual;
+      throw err;
+    }
+    await writeToHandle(fileHandle, bytes);
+    const depois = await fileHandle.getFile();
+    assinatura = { mod: depois.lastModified, size: depois.size };
+  }
+
+  // Lê a trava gravada num arquivo sem trocar o banco em uso.
+  async function travaDoArquivo(file) {
+    try {
+      const outro = await Engine.abrirTemporario(new Uint8Array(await file.arrayBuffer()));
+      try {
+        const tem = outro.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tb_trava_edicao'").get();
+        return tem ? (outro.prepare('SELECT * FROM tb_trava_edicao WHERE id = 1').get() || null) : null;
+      } finally { outro.close(); }
+    } catch { return null; }
+  }
+
+  async function tratarConflito(bytes, file) {
+    try { await idbSet('autosave-bytes', bytes); } catch { /* segue: o botão de baixar ainda tem os dados em memória */ }
+    const t = await travaDoArquivo(file);
+    modo = 'leitura';
+    pararBatida();
+    travaAlheia = t && t.sessao !== sessao ? t : null;
+    conflito = { usuario: travaAlheia ? travaAlheia.usuario : '', em: new Date(file.lastModified).toISOString() };
+    setStatus('Não gravado: o arquivo foi alterado por outra pessoa', true);
+    emitir();
+  }
+
+  async function salvarAgora() {
+    if (suspenso || !fileHandle || modo !== 'edicao') return;
+    renovarTrava();
+    const bytes = Engine.exportBytes();
+    try {
+      await gravarArquivo(bytes);
+      setStatus('Salvo em ' + fileHandle.name, false);
+    } catch (e) {
+      if (e.conflito) return tratarConflito(bytes, e.file);
+      throw e;
+    }
+  }
+
+  // Abriu (ou recarregou) o arquivo: decide se edita ou só lê.
+  async function decidirModo({ forcar = false } = {}) {
+    const t = lerTrava();
+    conflito = null;
+    if (!forcar && travaAtiva(t) && t.navegador !== navegadorId()) {
+      modo = 'leitura';
+      travaAlheia = t;
+      pararBatida();
+      limparStatus(); // o botão "Somente leitura" ao lado já diz tudo
+      emitir();
+      return false;
+    }
+    modo = 'edicao';
+    travaAlheia = null;
+    try {
+      await salvarAgora();
+    } catch (e) {
+      setStatus('Não foi possível gravar em ' + fileHandle.name + ' (' + e.message + ')', true);
+    }
+    if (modo === 'edicao') iniciarBatida();
+    emitir();
+    return modo === 'edicao';
+  }
+
+  async function lerDoArquivo() {
+    const file = await fileHandle.getFile();
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    suspenso = true;
+    try { await Engine.openFromBytes(bytes); } finally { suspenso = false; }
+    assinatura = { mod: file.lastModified, size: file.size };
+    return file;
+  }
+
   async function doAutosave() {
+    saveTimer = null;
+    if (suspenso) return;
+    if (fileHandle && modo === 'leitura') {
+      limparStatus();
+      return;
+    }
     const bytes = Engine.exportBytes();
     if (fileHandle) {
       try {
+        if (modo === 'edicao') {
+          await salvarAgora();
+          return;
+        }
         await writeToHandle(fileHandle, bytes);
         setStatus('Salvo em ' + fileHandle.name, false);
         return;
@@ -163,13 +349,75 @@ const FileStore = (() => {
   function scheduleAutosave() {
     setStatus('Salvando…', false, 'loader-circle');
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(doAutosave, 500);
+    saveTimer = setTimeout(() => enfileirar(doAutosave), 500);
   }
 
   window.onDbChanged = scheduleAutosave;
 
+  // Ao fechar a aba, tenta liberar a trava (melhor esforço: a gravação do
+  // navegador é atômica, então ou termina ou não acontece). Se não der tempo,
+  // a trava vence sozinha depois de ABANDONO_MS.
+  window.addEventListener('pagehide', () => {
+    if (modo !== 'edicao' || !fileHandle) return;
+    try {
+      gravarTrava(null);
+      gravarArquivo(Engine.exportBytes()).catch(() => {});
+    } catch { /* fechando */ }
+  });
+
   return {
     supportsFsAccess: SUPPORTS_FS_ACCESS,
+
+    // --- trava de edição ---
+    estado,
+    somenteLeitura() { return modo === 'leitura'; },
+    motivoLeitura() {
+      if (conflito) return 'Somente leitura: o arquivo foi alterado por outra pessoa enquanto você editava. Use "Atualizar dados".';
+      if (travaAlheia) return `Somente leitura: ${travaAlheia.usuario || 'outra pessoa'} está editando este arquivo. Use "Tentar editar" quando a edição for liberada.`;
+      return 'Somente leitura: clique em "Tentar editar" para editar este arquivo.';
+    },
+    // Relê o arquivo do disco. editar: tenta pegar a edição (se estiver livre);
+    // forcar: assume mesmo com a trava de outra pessoa.
+    async recarregar({ editar = false, forcar = false } = {}) {
+      if (!fileHandle) return estado();
+      clearTimeout(saveTimer); saveTimer = null;
+      await enfileirar(async () => {
+        pararBatida();
+        await lerDoArquivo();
+        const t = lerTrava();
+        if (editar || forcar) {
+          await decidirModo({ forcar });
+        } else {
+          travaAlheia = travaAtiva(t) && t.sessao !== sessao ? t : null;
+          conflito = null;
+          if (modo !== 'edicao') { modo = 'leitura'; limparStatus(); }
+          else iniciarBatida();
+          emitir();
+        }
+      });
+      return estado();
+    },
+    // Grava o que estiver pendente, tira a trava e passa para leitura.
+    async liberarEdicao() {
+      if (!fileHandle || modo !== 'edicao') return estado();
+      clearTimeout(saveTimer); saveTimer = null;
+      await enfileirar(async () => {
+        pararBatida();
+        gravarTrava(null);
+        const bytes = Engine.exportBytes();
+        try {
+          await gravarArquivo(bytes);
+          modo = 'leitura';
+          travaAlheia = null;
+          limparStatus();
+          emitir();
+        } catch (e) {
+          if (e.conflito) return tratarConflito(bytes, e.file);
+          throw e;
+        }
+      });
+      return estado();
+    },
 
     async openPicker() {
       // "id" faz o navegador lembrar sozinho a última pasta usada para esse
@@ -183,7 +431,8 @@ const FileStore = (() => {
       });
       const file = await handle.getFile();
       const bytes = new Uint8Array(await file.arrayBuffer());
-      await Engine.openFromBytes(bytes);
+      suspenso = true;
+      try { await Engine.openFromBytes(bytes); } finally { suspenso = false; }
 
       // Em alguns navegadores/contextos (política corporativa, página aberta
       // dentro de um visualizador embutido como Teams/Outlook/SharePoint, um
@@ -203,10 +452,13 @@ const FileStore = (() => {
 
       if (podeEscrever) {
         fileHandle = handle;
+        assinatura = { mod: file.lastModified, size: file.size };
         await idbSet('last-handle', handle);
         filePath = await relativePathFor(handle);
+        await decidirModo();
       } else {
         fileHandle = null;
+        modo = null;
         toast('Este navegador não permitiu salvar direto em "' + file.name + '". As alterações serão salvas neste navegador — use "⬇ Backup" para exportar.', true);
       }
       return file.name;
@@ -220,7 +472,8 @@ const FileStore = (() => {
       });
       await Engine.createEmpty();
       fileHandle = handle;
-      await doAutosave();
+      assinatura = null;
+      await decidirModo({ forcar: true });
       await idbSet('last-handle', handle);
       filePath = await relativePathFor(handle);
       return handle.name;
@@ -234,10 +487,9 @@ const FileStore = (() => {
         let perm = await handle.queryPermission({ mode: 'readwrite' });
         if (perm !== 'granted') perm = await handle.requestPermission({ mode: 'readwrite' });
         if (perm !== 'granted') return null;
-        const file = await handle.getFile();
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        await Engine.openFromBytes(bytes);
         fileHandle = handle;
+        const file = await lerDoArquivo();
+        await decidirModo();
         // Reabertura automática, sem gesto do usuário — não dá pra abrir uma
         // janela de seleção de pasta aqui. Só tenta em silêncio, usando uma
         // pasta já concedida (guardada) e ainda com permissão válida.
@@ -245,6 +497,8 @@ const FileStore = (() => {
         filePath = await relativePathFor(handle, { allowPrompt: false });
         return file.name;
       } catch {
+        fileHandle = null;
+        modo = null;
         return null;
       }
     },
@@ -255,6 +509,7 @@ const FileStore = (() => {
       fileHandle = null;
       dirHandle = null;
       filePath = null;
+      modo = null;
     },
 
     async createEmptyFallback() {
@@ -262,6 +517,7 @@ const FileStore = (() => {
       fileHandle = null;
       dirHandle = null;
       filePath = null;
+      modo = null;
     },
 
     async tryResumeAutosave() {
@@ -281,9 +537,15 @@ const FileStore = (() => {
     currentFilePath() { return filePath; },
 
     forget() {
+      clearTimeout(saveTimer); saveTimer = null;
+      pararBatida();
       fileHandle = null;
       dirHandle = null;
       filePath = null;
+      modo = null;
+      assinatura = null;
+      travaAlheia = null;
+      conflito = null;
     },
 
     // "Publicar Orçamento": salva uma cópia nomeada (não altera o arquivo de

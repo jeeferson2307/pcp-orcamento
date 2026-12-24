@@ -7,6 +7,14 @@ const Api = {
     const path = u.pathname;
     const q = Object.fromEntries(u.searchParams.entries());
 
+    // Arquivo aberto só para leitura (outra pessoa está editando): bloqueia
+    // toda gravação, menos o contexto (que é deste navegador) e a prévia de
+    // fórmula (que só calcula).
+    if (method !== 'GET' && typeof FileStore !== 'undefined' && FileStore.somenteLeitura()
+      && path !== '/api/contexto' && path !== '/api/parametros-calculados/previa') {
+      return Promise.reject(new Error(FileStore.motivoLeitura()));
+    }
+
     try {
       let result;
       let m;
